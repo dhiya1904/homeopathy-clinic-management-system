@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261202m" />
 </head>
 <body>
 
@@ -163,7 +163,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+            <div class="form-grid register-grid-3">
               <div class="form-group">
                 <label>Registration Number</label>
                 <input type="text" id="regNo" name="regNo" placeholder="Auto-generated" readonly style="background: var(--surface-2);" />
@@ -176,7 +176,7 @@
                 <label>Referred By</label>
                 <select id="referredBy" name="referredBy" class="doctor-select"></select>
               </div>
-              <div class="form-group" style="grid-column: 1 / 3;">
+              <div class="form-group register-span-2">
                 <label>Full Name <span class="required">*</span></label>
                 <input type="text" id="fullName" name="fullName" required placeholder="Patient's Full Name" />
               </div>
@@ -229,11 +229,11 @@
                 <label>Address</label>
                 <textarea id="address" name="address" rows="2" placeholder="Full residential address"></textarea>
               </div>
-              <div class="form-group" style="grid-column: 1 / 3;">
+              <div class="form-group register-span-2">
                 <label>Provisional Diagnosis</label>
                 <input type="text" id="provisionalDiag" name="provisionalDiag" />
               </div>
-              <div class="form-group" style="grid-column: 1 / 3;">
+              <div class="form-group register-span-2">
                 <label>Final Diagnosis</label>
                 <input type="text" id="finalDiag" name="finalDiag" />
               </div>
@@ -257,7 +257,7 @@
                 <label>History of Present Illness</label>
                 <textarea id="hpi" name="hpi" rows="3" placeholder="Evolution of the current problem..."></textarea>
               </div>
-              <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+              <div class="register-grid-3">
                 <div class="form-group">
                   <label>Onset Type</label>
                   <select id="onsetType" name="onsetType">
@@ -408,7 +408,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="form-grid register-grid-2">
               <div class="form-group"><label>Birth History</label><textarea rows="2" name="ph_birth"></textarea></div>
               <div class="form-group"><label>Early Development</label><textarea rows="2" name="ph_dev"></textarea></div>
               <div class="form-group"><label>Vaccination History</label><textarea rows="2" name="ph_vaccine"></textarea></div>
@@ -426,7 +426,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px;">
+            <div class="form-grid register-grid-3">
               <div class="form-group"><label>Appetite</label><input type="text" name="pg_appetite" /></div>
               <div class="form-group"><label>Thirst</label><input type="text" name="pg_thirst" /></div>
               <div class="form-group"><label>Bowels</label><input type="text" name="pg_bowels" /></div>
@@ -455,7 +455,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="form-grid register-grid-2">
               <div class="form-group"><label>Reaction to Stress/Conflict</label><textarea rows="2" name="mg_stress"></textarea></div>
               <div class="form-group"><label>Fears / Phobias</label><textarea rows="2" name="mg_fear"></textarea></div>
               <div class="form-group"><label>Personality Type</label><textarea rows="2" name="mg_personality"></textarea></div>
@@ -474,13 +474,13 @@
           </div>
           <div class="collapsible-content">
             <div style="margin-bottom: 20px; font-weight: 600; color: var(--accent);">Vitals</div>
-            <div class="form-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 24px;">
+            <div class="form-grid register-grid-4">
               <div class="form-group"><label>Pulse (bpm)</label><input type="text" name="pc_pulse" /></div>
               <div class="form-group"><label>BP (mmHg)</label><input type="text" name="pc_bp" /></div>
               <div class="form-group"><label>Temperature</label><input type="text" name="pc_temp" /></div>
               <div class="form-group"><label>Respiration (rpm)</label><input type="text" name="pc_resp" /></div>
             </div>
-            <div class="form-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px;">
+            <div class="form-grid register-grid-3">
               <div class="form-group"><label>Cyanosis</label><select name="pc_cyanosis"><option>Absent</option><option>Present</option></select></div>
               <div class="form-group"><label>Anaemia / Pallor</label><select name="pc_anaemia"><option>Absent</option><option>Present</option></select></div>
               <div class="form-group"><label>Jaundice / Icterus</label><select name="pc_jaundice"><option>Absent</option><option>Present</option></select></div>
@@ -492,7 +492,7 @@
 
             <!-- HEENT Subsection -->
             <div style="margin-top: 24px; margin-bottom: 12px; font-weight: 700; color: var(--accent); font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;">HEENT (Head, Eyes, Ears, Nose, Throat)</div>
-            <div class="form-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px;">
+            <div class="form-grid register-grid-3">
               <div class="form-group"><label>Head</label><input type="text" name="heent_head" placeholder="e.g. normocephalic, atraumatic" /></div>
               <div class="form-group"><label>Eyes</label><input type="text" name="heent_eyes" placeholder="e.g. PERRL, sclera clear" /></div>
               <div class="form-group"><label>Ears</label><input type="text" name="heent_ears" placeholder="e.g. TMs intact, no discharge" /></div>
@@ -510,7 +510,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="form-grid register-grid-2">
               <div class="form-group"><label>Cranial Nerves</label><input type="text" name="cns_cranial" /></div>
               <div class="form-group"><label>Power & Tone</label><input type="text" name="cns_power" /></div>
               <div class="form-group"><label>Reflexes</label><input type="text" name="cns_reflexes" /></div>
@@ -528,7 +528,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="form-grid register-grid-2">
               <div class="form-group"><label>Appearance & Behaviour</label><input type="text" name="mse_appearance" /></div>
               <div class="form-group"><label>Psychomotor Activity</label><input type="text" name="mse_activity" /></div>
               <div class="form-group"><label>Speech</label><input type="text" name="mse_speech" /></div>
@@ -548,7 +548,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="register-grid-2">
               <div class="form-group">
                 <label>Symptoms of Patient</label>
                 <textarea name="analysis_patient" rows="6" placeholder="List patient's specific symptoms..."></textarea>
@@ -568,7 +568,7 @@
             <i class="fa-solid fa-chevron-down collapsible-icon"></i>
           </div>
           <div class="collapsible-content">
-            <div class="form-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="form-grid register-grid-2">
               <div class="form-group" style="grid-column: 1/-1"><label>Totality Considered</label><textarea name="fs_totality" rows="2"></textarea></div>
               <div class="form-group"><label>Acute Remedies Considered</label><textarea name="fs_acute" rows="2"></textarea></div>
               <div class="form-group"><label>Constitutional Remedies Considered</label><textarea name="fs_const" rows="2"></textarea></div>
@@ -612,7 +612,7 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
-  <script src="script.js?v=20261202b"></script>
+  <script src="script.js?v=20261202m"></script>
   <script>
     // Collapsible Logic
     function toggleSection(element) {
@@ -1136,7 +1136,7 @@
       }
     }
 
-    // Override script.js?v=20261202b showToast if needed for this page
+    // Override script.js?v=20261202m showToast if needed for this page
     function showToast(msg, type = "success") {
       const toast = document.getElementById("toast");
       toast.textContent = msg;

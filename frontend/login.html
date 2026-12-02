@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261202m" />
   <style>
     body {
       background: var(--bg);
@@ -214,6 +214,12 @@
     @keyframes slideUp {
       from { opacity: 0; transform: translateY(16px); }
       to { opacity: 1; transform: translateY(0); }
+    }
+    @media (max-width: 480px) {
+      body { padding: 16px; }
+      .login-card { padding: 28px 20px; }
+      .login-header { margin-bottom: 24px; }
+      .input-wrapper input { font-size: 16px; }
     }
   </style>
 </head>

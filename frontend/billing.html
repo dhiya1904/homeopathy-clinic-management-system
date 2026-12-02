@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261202m" />
 </head>
 <body id="billing-page-container">
 
@@ -148,7 +148,7 @@
     <!-- ===== PAGE CONTENT ===== -->
     <main class="content" id="mainContent" role="main">
 
-      <div class="billing-grid" style="display:grid; grid-template-columns: 2fr 1fr; gap: 1.5rem;">
+      <div class="billing-grid">
         
         <!-- Left: Billing Entry -->
         <div class="billing-main space-y-4" style="display:flex; flex-direction:column; gap:1.5rem">
@@ -159,7 +159,7 @@
               <h3 class="card-title"><i class="fa-solid fa-user-magnifying-glass"></i> Patient Selection</h3>
             </div>
             <div class="card-body p-4" style="padding:1.5rem">
-              <div style="display:flex; gap:1rem; align-items:flex-end">
+              <div class="billing-patient-search">
                 <div class="form-group" style="flex:1">
                   <label>Select / Search Patient</label>
                   <input type="text" id="billPatientID" list="patientDatalist" placeholder="Type or select patient name or ID..." autocomplete="off" />
@@ -186,7 +186,7 @@
               <h3 class="card-title"><i class="fa-solid fa-prescription-bottle-medical"></i> Services & Medicines</h3>
             </div>
             <div class="card-body p-4" style="padding:1.5rem">
-              <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:1rem; margin-bottom:1.5rem; align-items:flex-end">
+              <div class="billing-add-row">
                 <div class="form-group">
                   <label>Select Medicine</label>
                   <select id="billMedSelect">
@@ -395,6 +395,6 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
-  <script src="script.js?v=20261202b"></script>
+  <script src="script.js?v=20261202m"></script>
 </body>
 </html>

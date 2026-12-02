@@ -711,6 +711,20 @@ function initSidebar() {
   const wrapper = document.getElementById("mainWrapper");
   if (!sidebar || !wrapper) return; // Guard against missing elements
 
+  // Create mobile drawer backdrop
+  let backdrop = document.getElementById("sidebarBackdrop");
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "sidebarBackdrop";
+    backdrop.className = "sidebar-backdrop";
+    document.body.appendChild(backdrop);
+  }
+
+  const closeMobileSidebar = () => {
+    sidebar.classList.remove("mobile-open");
+    backdrop.classList.remove("active");
+  };
+
   // Desktop collapse toggle (inside sidebar)
   const sidebarToggle = document.getElementById("sidebarToggle");
   if (sidebarToggle) {
@@ -723,17 +737,28 @@ function initSidebar() {
   // Mobile hamburger
   const menuBtn = document.getElementById("menuBtn");
   if (menuBtn) {
-    menuBtn.addEventListener("click", () => {
-      sidebar.classList.toggle("mobile-open");
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const isOpen = sidebar.classList.toggle("mobile-open");
+      backdrop.classList.toggle("active", isOpen);
     });
   }
+
+  backdrop.addEventListener("click", closeMobileSidebar);
+
+  // Close mobile drawer after tapping any navigation link
+  sidebar.querySelectorAll(".nav-link").forEach(link => {
+    link.addEventListener("click", () => {
+      if (window.innerWidth <= 768) closeMobileSidebar();
+    });
+  });
 
   // Close mobile sidebar on outside click
   document.addEventListener("click", e => {
     if (window.innerWidth <= 768 &&
         !sidebar.contains(e.target) &&
         menuBtn && !menuBtn.contains(e.target)) {
-      sidebar.classList.remove("mobile-open");
+      closeMobileSidebar();
     }
   });
 }

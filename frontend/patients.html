@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261202m" />
 </head>
 <body>
 
@@ -255,10 +255,10 @@
         <h2><i class="fa-solid fa-id-card"></i> Patient Profile</h2>
         <button class="modal-close" id="closeDetailsModal">&times;</button>
       </div>
-      <div class="modal-body" style="padding: 24px; display: grid; grid-template-columns: 250px 1fr; gap: 24px">
+      <div class="modal-body patient-profile-modal-body">
         
         <!-- Sidebar Info -->
-        <div class="patient-sidebar" style="border-right: 1px solid var(--border); padding-right: 24px">
+        <div class="patient-sidebar patient-profile-sidebar">
           <div id="detAvatar" style="width: 80px; height: 80px; border-radius: 50%; margin: 0 auto 1rem; display: grid; place-items: center; font-size: 32px; color: #fff; font-weight: 800"></div>
           <h3 id="detName" style="text-align: center; margin-bottom: 0.3rem"></h3>
           <p id="detCode" style="text-align: center; color: var(--accent); font-weight: 600; font-size: 0.85rem; margin-bottom: 1.5rem; letter-spacing: 0.05em"></p>
@@ -320,6 +320,6 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
-  <script src="script.js?v=20261202b"></script>
+  <script src="script.js?v=20261202m"></script>
 </body>
 </html>
