@@ -5,12 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script>
     (function() {
-      const savedTheme = localStorage.getItem('theme');
-      if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      } else {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
+      const savedTheme = localStorage.getItem('clinic-theme') || localStorage.getItem('theme') || 'light';
+      document.documentElement.setAttribute('data-theme', savedTheme === 'dark' ? 'dark' : 'light');
       if (!localStorage.getItem("token") && window.location.pathname.indexOf("login.html") === -1) {
         window.location.href = "login.html";
       }
@@ -121,6 +117,9 @@
         <div class="topbar-actions">
           <a href="register.html" class="btn-topbar" id="qa-new-patient" aria-label="Register New Patient" style="text-decoration: none;">
             <i class="fa-solid fa-user-plus"></i> New Patient
+          </a>
+          <a href="register.html?mode=followup" class="btn-topbar" id="qa-followup-cs" aria-label="Follow-up Case Sheet" style="text-decoration: none;">
+            <i class="fa-solid fa-file-circle-plus"></i> Follow-up
           </a>
           <button class="btn-topbar btn-topbar--teal" id="qa-book-apt" aria-label="Book Appointment">
             <i class="fa-solid fa-calendar-plus"></i> Book Appointment
@@ -318,6 +317,6 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
-  <script src="script.js?v=20261202m"></script>
+  <script src="script.js?v=20261202n"></script>
 </body>
 </html>

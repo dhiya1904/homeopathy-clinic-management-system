@@ -271,6 +271,7 @@ function renderAppointments(filter = "all") {
         </select>
       </td>
       <td>
+        <button class="tbl-action" title="Open Follow-up Case Sheet" aria-label="Follow-up Case Sheet for ${pName}" onclick="window.location.href='register.html?id=${escapeHtml(a.patient_id)}&followup=true'" style="color:#10b981"><i class="fa-solid fa-file-circle-plus"></i></button>
         <button class="tbl-action btn-view-apt" title="View" aria-label="View ${pName}" data-id="${aptId}"><i class="fa-solid fa-eye"></i></button>
         <button class="tbl-action btn-edit-apt" title="Edit" aria-label="Edit ${pName}" data-id="${aptId}"><i class="fa-solid fa-pen-to-square"></i></button>
         <button class="tbl-action btn-delete-apt" title="Delete" aria-label="Delete ${pName}" data-id="${aptId}" style="color:#ef4444"><i class="fa-solid fa-trash"></i></button>
@@ -305,6 +306,7 @@ function renderPastAppointments() {
       <td>${escapeHtml(a.type || 'Consultation')}</td>
       <td><span class="badge badge-${badgeCls}">${escapeHtml(a.status || 'Completed')}</span></td>
       <td>
+        <button class="tbl-action" title="Open Follow-up Case Sheet" onclick="window.location.href='register.html?id=${escapeHtml(a.patient_id)}&followup=true'" style="color:#10b981"><i class="fa-solid fa-file-circle-plus"></i></button>
         <button class="tbl-action btn-view-apt" title="View" data-id="${aptId}" onclick="const apt = APPOINTMENTS.find(x => String(x.id) === '${aptId}'); if(apt) showAptDetailsModal((apt.name||'Patient') + '\\'s Appointment', [apt]);"><i class="fa-solid fa-eye"></i></button>
       </td>
     </tr>`;
@@ -1437,6 +1439,25 @@ function initChartTabs() {
 
 // ── SEARCH ────────────────────────────────────────────────────
 function initSearch() {
+  const filterPatientsByQuery = (q) => {
+    if (!document.getElementById("allPatientsTable")) return;
+    if (!q) { renderAllPatients(PATIENTS); return; }
+    const filtered = PATIENTS.filter(p =>
+      (p.name || "").toLowerCase().includes(q) ||
+      (p.complaints || "").toLowerCase().includes(q) ||
+      (p.phone || "").toLowerCase().includes(q) ||
+      (p.patient_code || "").toLowerCase().includes(q)
+    );
+    renderAllPatients(filtered);
+  };
+
+  const patientsSearch = document.getElementById("patientsPageSearch");
+  if (patientsSearch) {
+    patientsSearch.addEventListener("input", () => {
+      filterPatientsByQuery(patientsSearch.value.trim().toLowerCase());
+    });
+  }
+
   const input = document.getElementById("globalSearch");
   if (!input) return;
   input.addEventListener("input", () => {
@@ -1444,14 +1465,8 @@ function initSearch() {
 
     // 1. Patients table page
     if (document.getElementById("allPatientsTable")) {
-      if (!q) { renderAllPatients(PATIENTS); return; }
-      const filtered = PATIENTS.filter(p =>
-        (p.name || "").toLowerCase().includes(q) ||
-        (p.complaints || "").toLowerCase().includes(q) ||
-        (p.phone || "").toLowerCase().includes(q) ||
-        (p.patient_code || "").toLowerCase().includes(q)
-      );
-      renderAllPatients(filtered);
+      if (patientsSearch) patientsSearch.value = input.value;
+      filterPatientsByQuery(q);
       return;
     }
 
@@ -1682,59 +1697,81 @@ async function selectPatientForBilling(searchVal) {
     CURRENT_BILL.patient = p;
 
     // Fetch prescribed medicines from backend prescriptions & casesheets
-    let prescItems = [];
+    const medMap = new Map(); // name -> { name, quantity }
+    const addPrescMed = (name, qty = 1) => {
+      const clean = String(name || '').trim();
+      if (!clean || clean.length < 2) return;
+      const existing = medMap.get(clean.toLowerCase());
+      if (existing) {
+        existing.quantity = Math.max(existing.quantity, parseInt(qty, 10) || 1);
+      } else {
+        medMap.set(clean.toLowerCase(), { name: clean, quantity: parseInt(qty, 10) || 1 });
+      }
+    };
+
     try {
       const token = localStorage.getItem("token");
       const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
 
-      // 1. Fetch Prescriptions API
+      // 1. Fetch Prescriptions API (prefer structured prescription_items)
       const res = await fetch(`${API_URL}/prescriptions`, { headers });
       if (res.ok) {
         const allPresc = await res.json();
         const patientPresc = allPresc.filter(pr => pr.patient_id === p.id || pr.patient_name === p.name);
-        patientPresc.forEach(pr => {
-          const rxStr = pr.advice || pr.prescription || '';
-          if (rxStr) {
-            rxStr.split(/[\n,;]+/).forEach(m => {
-              const clean = m.replace(/[-|].*$/, '').trim();
-              if (clean.length > 2 && !prescItems.includes(clean)) prescItems.push(clean);
-            });
+        if (patientPresc.length > 0) {
+          const latestPr = patientPresc[0];
+          if (Array.isArray(latestPr.items) && latestPr.items.length > 0) {
+            latestPr.items.forEach(it => addPrescMed(it.medicine_name, it.quantity || 1));
+          } else {
+            const rxStr = latestPr.advice || latestPr.prescription || '';
+            if (rxStr && rxStr !== 'Case sheet consultation') {
+              rxStr.split(/[\n,;]+/).forEach(m => {
+                const clean = m.replace(/[-—|(].*$/, '').trim();
+                if (clean.length > 2 && MEDICINE_PRICES[clean] !== undefined) addPrescMed(clean, 1);
+              });
+            }
           }
-        });
+        }
       }
 
-      // 2. Fetch Casesheets API
+      // 2. Fetch Casesheets API (prefer structured prescribed_medicines array)
       const csRes = await fetch(`${API_URL}/casesheets/${p.id}`, { headers });
       if (csRes.ok) {
         const casesheets = await csRes.json();
-        casesheets.forEach(cs => {
-          const d = cs.data || {};
-          const rx = d.fs_rx || d.fs_acute || d.fs_const || '';
-          if (rx) {
-            rx.split(/[\n,;]+/).forEach(m => {
-              const clean = m.replace(/[-|].*$/, '').trim();
-              if (clean.length > 2 && !prescItems.includes(clean)) prescItems.push(clean);
-            });
+        if (casesheets.length > 0) {
+          const latestCs = casesheets[0];
+          const d = latestCs.data || {};
+          if (Array.isArray(d.prescribed_medicines) && d.prescribed_medicines.length > 0) {
+            d.prescribed_medicines.forEach(m => addPrescMed(m.name || m.medicine_name, m.quantity || 1));
+          } else if (medMap.size === 0) {
+            const rx = d.fs_acute || d.fs_const || '';
+            if (rx) {
+              rx.split(/[\n,;]+/).forEach(m => {
+                const clean = m.replace(/[-—|(].*$/, '').trim();
+                if (clean.length > 2) addPrescMed(clean, 1);
+              });
+            }
           }
-        });
+        }
       }
     } catch (e) {
       console.error("Error auto-fetching patient medicines for billing:", e);
     }
 
-    if (prescItems.length > 0) {
-      CURRENT_BILL.medicines = prescItems.map(medName => {
-        syncMedicineInventory(medName);
+    const prescList = Array.from(medMap.values());
+    if (prescList.length > 0) {
+      CURRENT_BILL.medicines = prescList.map(m => {
+        syncMedicineInventory(m.name);
         return {
-          name: medName,
-          quantity: 1,
-          price: MEDICINE_PRICES[medName] || 150
+          name: m.name,
+          quantity: m.quantity || 1,
+          price: MEDICINE_PRICES[m.name] || 150
         };
       });
-      showToast(`Auto-fetched ${prescItems.length} prescribed medicine(s) from case sheet for ${p.name}`);
+      showToast(`Auto-fetched ${prescList.length} prescribed medicine(s) from case sheet for ${p.name}`);
     } else {
       CURRENT_BILL.medicines = [];
-      showToast(`Selected patient ${p.name}. No active prescriptions found.`);
+      showToast(`Selected patient ${p.name}. No prescribed medicines found.`);
     }
 
     renderBillItems();
@@ -2111,11 +2148,12 @@ async function initReportsPage() {
 function setTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   localStorage.setItem("clinic-theme", theme);
+  localStorage.setItem("theme", theme);
   showToast(`Switched to ${theme} mode`);
 }
 
 function initTheme() {
-  const savedTheme = localStorage.getItem("clinic-theme") || "light";
+  const savedTheme = localStorage.getItem("clinic-theme") || localStorage.getItem("theme") || "light";
   document.documentElement.setAttribute("data-theme", savedTheme);
 }
 
@@ -3095,8 +3133,14 @@ function renderCalendar() {
     grid.appendChild(empty);
   }
 
-  // Combine APPOINTMENTS and PAST_APPOINTMENTS
-  const allApts = [...APPOINTMENTS, ...PAST_APPOINTMENTS];
+  // Deduplicate appointments by ID (APPOINTMENTS already includes all statuses/dates)
+  const seenAptIds = new Set();
+  const allApts = APPOINTMENTS.filter(a => {
+    const key = String(a.id || `${a.patient_id}-${a.date}-${a.time}`);
+    if (seenAptIds.has(key)) return false;
+    seenAptIds.add(key);
+    return true;
+  });
 
   // Days of month
   for (let d = 1; d <= daysInMonth; d++) {
@@ -3268,17 +3312,19 @@ function showAptDetailsModal(dateLabel, apts) {
           <th style="padding: 12px 16px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border)">Doctor</th>
           <th style="padding: 12px 16px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border)">Type</th>
           <th style="padding: 12px 16px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border)">Status</th>
+          <th style="padding: 12px 16px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border)">Case Sheet</th>
         </tr>
       </thead>
       <tbody>
   `;
   
   if (apts.length === 0) {
-    html += `<tr><td colspan="5" style="text-align: center; padding: 32px; color: var(--muted); font-size: 14px;"><i class="fa-solid fa-calendar-xmark" style="font-size: 24px; margin-bottom: 8px; display: block;"></i>No appointments scheduled for this day.</td></tr>`;
+    html += `<tr><td colspan="6" style="text-align: center; padding: 32px; color: var(--muted); font-size: 14px;"><i class="fa-solid fa-calendar-xmark" style="font-size: 24px; margin-bottom: 8px; display: block;"></i>No appointments scheduled for this day.</td></tr>`;
   } else {
     apts.forEach(a => {
       const statusLower = (a.status || '').toLowerCase();
       const statusClass = (statusLower === "confirmed" || statusLower === "completed") ? "status-paid" : "status-pending";
+      const followUrl = `register.html?id=${encodeURIComponent(a.patient_id || '')}&followup=true&apt_id=${encodeURIComponent(a.id || '')}`;
       html += `
         <tr style="border-bottom: 1px solid var(--border)">
           <td style="padding: 14px 16px; font-weight: 600; color: var(--accent);">${escapeHtml(a.time || '10:00')}</td>
@@ -3286,6 +3332,7 @@ function showAptDetailsModal(dateLabel, apts) {
           <td style="padding: 14px 16px; color: var(--text);">${escapeHtml(a.doctor || 'Dr. Priya S.')}</td>
           <td style="padding: 14px 16px;"><span class="badge" style="background: var(--sidebar-hover); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted);">${escapeHtml(a.type || 'Consultation')}</span></td>
           <td style="padding: 14px 16px;"><span class="status-indicator ${statusClass}" style="padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; display: inline-block;">${escapeHtml(a.status || 'Scheduled')}</span></td>
+          <td style="padding: 14px 16px;"><a href="${followUrl}" class="btn btn-primary" style="padding: 5px 10px; font-size: 11px; text-decoration: none; white-space: nowrap;"><i class="fa-solid fa-file-circle-plus"></i> Follow-up</a></td>
         </tr>
       `;
     });

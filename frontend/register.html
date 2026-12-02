@@ -5,12 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script>
     (function() {
-      const savedTheme = localStorage.getItem('theme');
-      if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-        document.documentElement.setAttribute('data-theme', 'dark');
-      } else {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
+      const savedTheme = localStorage.getItem('clinic-theme') || localStorage.getItem('theme') || 'light';
+      document.documentElement.setAttribute('data-theme', savedTheme === 'dark' ? 'dark' : 'light');
       if (!localStorage.getItem("token") && window.location.pathname.indexOf("login.html") === -1) {
         window.location.href = "login.html";
       }
@@ -144,10 +140,33 @@
     <!-- ===== PAGE CONTENT ===== -->
     <main class="content" id="mainContent" role="main" style="padding-bottom: 80px;">
       
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
-        <p style="color: var(--muted); font-size: 14px;">Please fill in all known details. Fields marked with <span class="required">*</span> are mandatory.</p>
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary" id="modeNewBtn" onclick="switchCaseSheetMode('new')">
+            <i class="fa-solid fa-user-plus"></i> New Patient Registration
+          </button>
+          <button type="button" class="btn btn-ghost" id="modeFollowUpBtn" onclick="switchCaseSheetMode('followup')">
+            <i class="fa-solid fa-file-circle-plus" style="color:#10b981"></i> Follow-up Case Sheet (Existing Patient)
+          </button>
+        </div>
         <div style="font-size: 14px; color: var(--muted);" id="saveStatus">Draft saved: Just now</div>
       </div>
+
+      <!-- Existing Patient Picker for Follow-up Mode -->
+      <div id="followUpPatientPicker" class="card" style="display: none; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); padding: 16px; margin-bottom: 20px;">
+        <div style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+          <div class="form-group" style="flex: 1; min-width: 220px; margin: 0;">
+            <label for="followUpSearchInput" style="font-weight: 600;">Select Existing Patient for Follow-up Visit</label>
+            <input type="text" id="followUpSearchInput" list="patientDatalist" placeholder="Type patient name, code (P-...), or phone..." autocomplete="off" />
+            <datalist id="patientDatalist"></datalist>
+          </div>
+          <button type="button" class="btn btn-primary" id="loadFollowUpPatientBtn" style="height: 44px;">
+            <i class="fa-solid fa-folder-open"></i> Load Patient &amp; Start Follow-up
+          </button>
+        </div>
+      </div>
+
+      <p style="color: var(--muted); font-size: 14px; margin-bottom: 18px;">Please fill in all known details. Fields marked with <span class="required">*</span> are mandatory.</p>
 
       <form id="caseSheetForm" class="patient-form">
         
@@ -574,8 +593,51 @@
               <div class="form-group"><label>Constitutional Remedies Considered</label><textarea name="fs_const" rows="2"></textarea></div>
               <div class="form-group" style="grid-column: 1/-1"><label>Final Diagnosis & Investigations</label><textarea name="fs_diag" rows="2"></textarea></div>
               <div class="form-group" style="grid-column: 1/-1">
-                <label>Prescription & Advice <span class="required">*</span></label>
-                <textarea name="fs_rx" rows="4" required style="border-color: var(--accent);"></textarea>
+                <label style="font-weight: 700; color: var(--accent);">Prescribed Medicines (Synced to Prescriptions &amp; Billing)</label>
+                <div class="register-grid-4" style="margin-bottom: 12px; align-items: end;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:12px;">Medicine Name</label>
+                    <input type="text" id="csMedName" list="medicineDatalist" placeholder="e.g. Arnica Montana 200" autocomplete="off" />
+                    <datalist id="medicineDatalist"></datalist>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:12px;">Dosage</label>
+                    <input type="text" id="csMedDosage" placeholder="e.g. 5 drops / 4 pills" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:12px;">Frequency</label>
+                    <input type="text" id="csMedFreq" placeholder="e.g. 3 times daily" />
+                  </div>
+                  <div style="display:flex; gap:8px; align-items:flex-end;">
+                    <div class="form-group" style="margin:0; width:75px;">
+                      <label style="font-size:12px;">Qty</label>
+                      <input type="number" id="csMedQty" value="1" min="1" />
+                    </div>
+                    <button type="button" class="btn btn-primary" id="csAddMedBtn" onclick="addCaseSheetMedicine()" style="height:44px; white-space:nowrap;">
+                      <i class="fa-solid fa-plus"></i> Add
+                    </button>
+                  </div>
+                </div>
+                <div class="table-wrapper" style="box-shadow:none;">
+                  <table class="data-table" style="font-size:13px;">
+                    <thead>
+                      <tr>
+                        <th>Medicine</th>
+                        <th>Dosage</th>
+                        <th>Frequency</th>
+                        <th>Qty</th>
+                        <th style="text-align:right;">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="csPrescribedMedsBody">
+                      <tr><td colspan="5" style="text-align:center;color:var(--muted);padding:12px;">No medicines added yet</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="form-group" style="grid-column: 1/-1">
+                <label>Clinical Advice &amp; Additional Instructions</label>
+                <textarea name="fs_rx" rows="3" placeholder="Diet restrictions, lifestyle advice, or additional remedy instructions..." style="border-color: var(--accent);"></textarea>
               </div>
               <div class="form-group">
                 <label>Review Date</label>
@@ -612,7 +674,7 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
-  <script src="script.js?v=20261202m"></script>
+  <script src="script.js?v=20261202n"></script>
   <script>
     // Collapsible Logic
     function toggleSection(element) {
@@ -675,27 +737,97 @@
       document.getElementById('saveStatus').innerText = 'Draft saved at ' + time;
     }
 
+    let CS_PRESCRIBED_MEDICINES = [];
+    let activeFollowUpMode = false;
+
+    function renderCaseSheetMedicines() {
+      const tbody = document.getElementById('csPrescribedMedsBody');
+      if (!tbody) return;
+      if (CS_PRESCRIBED_MEDICINES.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:12px;">No medicines added yet</td></tr>';
+        return;
+      }
+      tbody.innerHTML = CS_PRESCRIBED_MEDICINES.map((m, idx) => `
+        <tr>
+          <td><strong>${escapeHtml(m.name)}</strong></td>
+          <td>${escapeHtml(m.dosage || '—')}</td>
+          <td>${escapeHtml(m.frequency || '—')}</td>
+          <td>${m.quantity || 1}</td>
+          <td style="text-align:right;">
+            <button type="button" class="btn-remove-row" onclick="removeCaseSheetMedicine(${idx})" title="Remove"><i class="fa-solid fa-trash"></i></button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function addCaseSheetMedicine() {
+      const nameEl = document.getElementById('csMedName');
+      const dosEl = document.getElementById('csMedDosage');
+      const freqEl = document.getElementById('csMedFreq');
+      const qtyEl = document.getElementById('csMedQty');
+      const name = nameEl?.value.trim();
+      if (!name) { showToast('Please enter or select a medicine name.', 'error'); return; }
+      CS_PRESCRIBED_MEDICINES.push({
+        name,
+        dosage: dosEl?.value.trim() || '5 drops',
+        frequency: freqEl?.value.trim() || '3 times daily',
+        quantity: parseInt(qtyEl?.value || '1', 10) || 1
+      });
+      if (nameEl) nameEl.value = '';
+      if (dosEl) dosEl.value = '';
+      if (freqEl) freqEl.value = '';
+      if (qtyEl) qtyEl.value = '1';
+      renderCaseSheetMedicines();
+    }
+
+    function removeCaseSheetMedicine(idx) {
+      CS_PRESCRIBED_MEDICINES.splice(idx, 1);
+      renderCaseSheetMedicines();
+    }
+
+    function switchCaseSheetMode(mode) {
+      activeFollowUpMode = mode === 'followup';
+      const picker = document.getElementById('followUpPatientPicker');
+      const newBtn = document.getElementById('modeNewBtn');
+      const fuBtn = document.getElementById('modeFollowUpBtn');
+      if (picker) picker.style.display = activeFollowUpMode ? 'block' : 'none';
+      if (newBtn && fuBtn) {
+        newBtn.className = activeFollowUpMode ? 'btn btn-ghost' : 'btn btn-primary';
+        fuBtn.className = activeFollowUpMode ? 'btn btn-primary' : 'btn btn-ghost';
+      }
+      if (activeFollowUpMode) {
+        document.getElementById('saveStatus').innerText = 'Follow-up Case Sheet Mode — select a patient above';
+      } else {
+        document.getElementById('saveStatus').innerText = 'New Patient Registration Mode';
+      }
+    }
+
     async function loadPatientCaseSheet(id, isNewVisit) {
       // Find patient in backend data to avoid async timing issues
       const backendPatients = await getBackendPatients();
-      let p = backendPatients.find(pat => pat.id === id);
+      let p = backendPatients.find(pat => pat.id === id || pat.patient_code === id);
       if (p) {
         p.condition = p.complaints || '';
         p.tag = p.tag || 'new';
       } else {
-        p = PATIENTS.find(pat => pat.id === id);
+        p = PATIENTS.find(pat => pat.id === id || pat.patient_code === id);
       }
       if (!p) return;
 
       // Update page title
-      document.querySelector('#pageTitle').innerText = isNewVisit ? `New Visit for ${p.name}` : `${p.name}'s Case Sheet`;
+      const urlParams = new URLSearchParams(window.location.search);
+      const casesheetId = urlParams.get('casesheet_id');
+      const isFollowUp = urlParams.get('followup') === 'true' || urlParams.get('newVisit') === 'true' || Boolean(isNewVisit);
+      if (isFollowUp && !casesheetId) {
+        activeFollowUpMode = true;
+        switchCaseSheetMode('followup');
+      }
+
+      document.querySelector('#pageTitle').innerText = isFollowUp ? `Follow-up Case Sheet: ${p.name}` : `${p.name}'s Case Sheet`;
       document.querySelector('.breadcrumb strong').innerText = p.name;
       
       // Fetch casesheets to check if we have previous data or a specific casesheet
       let casesheetData = null;
-      const urlParams = new URLSearchParams(window.location.search);
-      const casesheetId = urlParams.get('casesheet_id');
-      const isFollowUp = urlParams.get('followup') === 'true';
 
       try {
         const token = localStorage.getItem("token");
@@ -705,8 +837,8 @@
           });
           if (res.ok) casesheetData = await res.json();
         } else if (isFollowUp) {
-          // Fetch the latest casesheet for pre-filling
-          const res = await fetch(`${API_URL}/casesheets/${id}`, {
+          // Fetch the latest casesheet for pre-filling fixed patient history
+          const res = await fetch(`${API_URL}/casesheets/${p.id}`, {
             headers: token ? { 'Authorization': `Bearer ${token}` } : {}
           });
           if (res.ok) {
@@ -719,6 +851,10 @@
       }
 
       const cs = casesheetData ? casesheetData.data : null;
+      if (casesheetId && cs && Array.isArray(cs.prescribed_medicines)) {
+        CS_PRESCRIBED_MEDICINES = cs.prescribed_medicines.slice();
+        renderCaseSheetMedicines();
+      }
 
       // Populate basic fields (Fixed for the patient)
       document.getElementById('regNo').value = p.patient_code || p.id;
@@ -878,10 +1014,25 @@
     document.addEventListener('DOMContentLoaded', async () => {
       const urlParams = new URLSearchParams(window.location.search);
       const patientId = urlParams.get('id');
-      const isNewVisit = urlParams.get('newVisit') === 'true';
+      const isNewVisit = urlParams.get('newVisit') === 'true' || urlParams.get('followup') === 'true';
+      const modeParam = urlParams.get('mode');
+
+      document.getElementById('loadFollowUpPatientBtn')?.addEventListener('click', async () => {
+        const q = document.getElementById('followUpSearchInput')?.value.trim();
+        if (!q) { showToast('Please select or type a patient name/code.', 'error'); return; }
+        const matched = typeof findPatientByInput === 'function' ? findPatientByInput(q) : null;
+        if (!matched) { showToast('Patient not found. Please pick from the list.', 'error'); return; }
+        window.history.replaceState({}, '', `register.html?id=${encodeURIComponent(matched.id)}&followup=true`);
+        await loadPatientCaseSheet(matched.id, true);
+        showToast(`Loaded ${matched.name} for Follow-up Case Sheet.`);
+      });
+
       if (patientId) {
         await loadPatientCaseSheet(patientId, isNewVisit);
       } else {
+        if (modeParam === 'followup') {
+          switchCaseSheetMode('followup');
+        }
         restoreDraft();
       }
     });
@@ -964,9 +1115,11 @@
               dataObj[key] = value;
             }
           }
+          dataObj.prescribed_medicines = CS_PRESCRIBED_MEDICINES.slice();
 
           const urlParams = new URLSearchParams(window.location.search);
-          const isFollowUp = urlParams.get('followup') === 'true' || urlParams.get('newVisit') === 'true';
+          const isFollowUp = activeFollowUpMode || urlParams.get('followup') === 'true' || urlParams.get('newVisit') === 'true';
+          const aptIdFromUrl = urlParams.get('apt_id');
 
           if (patientId) {
             // 1. Save full Case Sheet JSON to /api/casesheets
@@ -987,68 +1140,88 @@
               console.warn('Could not save casesheet record:', e);
             }
 
-            // 2. Create or complete Appointment Record safely
+            // 2. Complete linked Appointment or create Appointment Record safely
             try {
               const aptDate = document.getElementById('regDate')?.value || new Date().toLocaleDateString('sv-SE');
               const doctorName = document.querySelector('[name="fs_doctor"]')?.value || localStorage.getItem('doctor-name') || 'Dr. Priya S.';
               
-              let existingApt = null;
-              try {
-                const aptsRes = await fetch(`${API_URL}/appointments`, { headers: authHeaders });
-                if (aptsRes.ok) {
-                  const apts = await aptsRes.json();
-                  existingApt = apts.find(a => (a.patient_id === patientId || a.patient_id === regNo) && String(a.date).startsWith(aptDate));
-                }
-              } catch (e) {}
-              
-              if (existingApt) {
-                await fetch(`${API_URL}/appointments/${existingApt.id}/status`, {
+              if (aptIdFromUrl) {
+                await fetch(`${API_URL}/appointments/${aptIdFromUrl}/status`, {
                   method: 'PATCH',
                   headers: authHeaders,
                   body: JSON.stringify({ status: 'Completed' })
                 });
               } else {
-                await fetch(`${API_URL}/appointments`, {
-                  method: 'POST',
-                  headers: authHeaders,
-                  body: JSON.stringify({
-                    patient_id: patientId,
-                    doctor: doctorName,
-                    date: aptDate,
-                    time: '10:00',
-                    type: isFollowUp ? 'Follow-up' : 'Consultation',
-                    status: 'Completed'
-                  })
-                });
+                let existingApt = null;
+                try {
+                  const aptsRes = await fetch(`${API_URL}/appointments`, { headers: authHeaders });
+                  if (aptsRes.ok) {
+                    const apts = await aptsRes.json();
+                    existingApt = apts.find(a => (a.patient_id === patientId || a.patient_id === regNo) && String(a.date).startsWith(aptDate));
+                  }
+                } catch (e) {}
+                
+                if (existingApt) {
+                  await fetch(`${API_URL}/appointments/${existingApt.id}/status`, {
+                    method: 'PATCH',
+                    headers: authHeaders,
+                    body: JSON.stringify({ status: 'Completed' })
+                  });
+                } else {
+                  await fetch(`${API_URL}/appointments`, {
+                    method: 'POST',
+                    headers: authHeaders,
+                    body: JSON.stringify({
+                      patient_id: patientId,
+                      doctor: doctorName,
+                      date: aptDate,
+                      time: '10:00',
+                      type: isFollowUp ? 'Follow-up' : 'Consultation',
+                      status: 'Completed'
+                    })
+                  });
+                }
               }
             } catch (e) {
               console.warn('Could not auto-create appointment record:', e);
             }
 
-            // 3. Create Prescription Record safely & auto-schedule follow-up appointment if review date is set
+            // 3. Create Prescription Record safely (with structured items + advice) & auto-schedule follow-up
             try {
-              const prescriptionText = document.querySelector('[name="fs_rx"]')?.value.trim();
+              const prescriptionText = document.querySelector('[name="fs_rx"]')?.value.trim() || '';
               const reviewDate = document.querySelector('[name="fs_review"]')?.value || null;
               const doctorName = document.querySelector('[name="fs_doctor"]')?.value || localStorage.getItem('doctor-name') || 'Dr. Priya S.';
-              
-              if (prescriptionText || reviewDate) {
+
+              const medLines = CS_PRESCRIBED_MEDICINES.map(m => `${m.name} — ${m.dosage} (${m.frequency}) x${m.quantity}`);
+              const combinedAdvice = [medLines.join('\n'), prescriptionText].filter(Boolean).join('\n\n');
+
+              if (CS_PRESCRIBED_MEDICINES.length > 0 || prescriptionText || reviewDate) {
                 await fetch(`${API_URL}/prescriptions`, {
                   method: 'POST',
                   headers: authHeaders,
                   body: JSON.stringify({
                     patient_id: patientId,
+                    appointment_id: aptIdFromUrl || null,
                     symptoms_observed: complaints,
                     diagnosis: document.getElementById('finalDiag')?.value || document.getElementById('provisionalDiag')?.value || '',
-                    advice: prescriptionText || 'Case sheet consultation',
-                    next_visit_date: reviewDate
+                    advice: combinedAdvice || 'Case sheet consultation',
+                    next_visit_date: reviewDate,
+                    items: CS_PRESCRIBED_MEDICINES.map(m => ({
+                      medicine_name: m.name,
+                      dosage: m.dosage || '—',
+                      frequency: m.frequency || '—'
+                    }))
                   })
                 });
               }
 
-              // Sync any prescribed remedies into inventory
+              // Sync prescribed medicines into inventory
+              CS_PRESCRIBED_MEDICINES.forEach(m => {
+                if (typeof syncMedicineInventory === 'function') syncMedicineInventory(m.name);
+              });
               const acuteText = dataObj['fs_acute'] || '';
               const constText = dataObj['fs_const'] || '';
-              [prescriptionText, acuteText, constText].forEach(txt => {
+              [acuteText, constText].forEach(txt => {
                 if (txt && typeof syncMedicineInventory === 'function') {
                   txt.split(/[\n,;]+/).forEach(item => {
                     const clean = item.replace(/[-|].*$/, '').trim();
@@ -1136,7 +1309,7 @@
       }
     }
 
-    // Override script.js?v=20261202m showToast if needed for this page
+    // Override script.js?v=20261202n showToast if needed for this page
     function showToast(msg, type = "success") {
       const toast = document.getElementById("toast");
       toast.textContent = msg;
@@ -1503,7 +1676,14 @@
           </div>
 
           <div class="print-section-title">Prescription & Clinical Advice (Rx)</div>
-          <div class="print-textarea-box" style="min-height: 150px; font-family: monospace; font-size: 14px;">${getVal('fs_rx')}</div>
+          ${CS_PRESCRIBED_MEDICINES.length > 0 ? `
+          <table class="print-table">
+            <thead><tr><th>Medicine</th><th>Dosage</th><th>Frequency</th><th>Qty</th></tr></thead>
+            <tbody>
+              ${CS_PRESCRIBED_MEDICINES.map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.dosage)}</td><td>${esc(m.frequency)}</td><td>${m.quantity || 1}</td></tr>`).join('')}
+            </tbody>
+          </table>` : ''}
+          <div class="print-textarea-box" style="min-height: 120px; font-family: monospace; font-size: 14px;">${getVal('fs_rx')}</div>
 
           <div class="print-grid" style="margin-top: 40px;">
             <div class="print-grid-item span-2"><span class="print-label">Review Date:</span><span class="print-value">${getVal('fs_review')}</span></div>
