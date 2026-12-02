@@ -35,7 +35,7 @@ async function initDb() {
         username: 'admin',
         email: 'admin@jirehhomoeo.com',
         password: hash,
-        full_name: 'Administrator',
+        full_name: 'Dr. Priya S.',
         role: 'admin',
         is_active: true
       }]);
@@ -45,6 +45,33 @@ async function initDb() {
     } else {
       console.log('Default admin user created: admin / admin123');
     }
+  }
+
+  // Seed default homeopathic medicines if medicines table is empty
+  try {
+    const { count, error: medCountErr } = await supabase
+      .from('medicines')
+      .select('*', { count: 'exact', head: true });
+
+    if (!medCountErr && count === 0) {
+      const defaultMeds = [
+        { name: 'Arnica Montana 200', potency: '200C', type: 'Dilution', stock_quantity: 25, price_per_unit: 150 },
+        { name: 'Nux Vomica 30', potency: '30C', type: 'Dilution', stock_quantity: 30, price_per_unit: 120 },
+        { name: 'Rhus Tox 200C', potency: '200C', type: 'Dilution', stock_quantity: 20, price_per_unit: 180 },
+        { name: 'Belladonna 1M', potency: '1M', type: 'Dilution', stock_quantity: 15, price_per_unit: 200 },
+        { name: 'Pulsatilla 30', potency: '30C', type: 'Dilution', stock_quantity: 25, price_per_unit: 140 },
+        { name: 'Lycopodium 200', potency: '200C', type: 'Dilution', stock_quantity: 20, price_per_unit: 160 },
+        { name: 'Ignatia 30', potency: '30C', type: 'Dilution', stock_quantity: 22, price_per_unit: 130 }
+      ];
+      const { error: medSeedErr } = await supabase.from('medicines').insert(defaultMeds);
+      if (medSeedErr) {
+        console.warn('Could not seed default medicines:', medSeedErr.message);
+      } else {
+        console.log('Seeded default homeopathic medicines into Supabase.');
+      }
+    }
+  } catch (e) {
+    console.warn('Medicine seed check skipped:', e.message);
   }
 
   console.log('Supabase connection ready.');

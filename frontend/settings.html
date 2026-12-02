@@ -188,15 +188,19 @@
             </div>
             <div class="form-group">
               <label>Clinic Email</label>
-              <input type="email" value="contact@greenleaf.com" />
+              <input type="email" id="setClinicEmail" value="contact@jirehhomeopathy.com" />
             </div>
             <div class="form-group">
               <label>Contact Number</label>
-              <input type="text" value="+91 98765 43210" />
+              <input type="text" id="setClinicPhone" value="+91 98765 43210" />
             </div>
-            <div class="form-group" style="grid-column: span 2">
+            <div class="form-group">
               <label>Clinic Address</label>
-              <textarea rows="2">123, Wellness Road, Health City, Kerala - 682001</textarea>
+              <textarea id="setClinicAddress" rows="2">123, Wellness Road, Health City, Kerala - 682001</textarea>
+            </div>
+            <div class="form-group">
+              <label>Billing Tax / GST Rate (%)</label>
+              <input type="number" id="setTaxRate" value="0" min="0" max="50" step="0.5" />
             </div>
             
             <div class="form-group" style="grid-column: span 2; border-top: 1px solid var(--border); padding-top: 1.5rem; margin-top: 0.5rem;">
@@ -228,22 +232,64 @@
                   <h4 style="margin-bottom: 0.25rem">Email Notifications</h4>
                   <p style="color: var(--muted); font-size: 0.85rem">Send appointment reminders to patients via email.</p>
                 </div>
-                <input type="checkbox" checked style="width: 20px; height: 20px; accent-color: var(--accent)" />
+                <input type="checkbox" id="setEmailNotif" checked style="width: 20px; height: 20px; accent-color: var(--accent)" />
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center">
                 <div>
                   <h4 style="margin-bottom: 0.25rem">Automatic Backups</h4>
                   <p style="color: var(--muted); font-size: 0.85rem">Backup patient data to cloud every 24 hours.</p>
                 </div>
-                <input type="checkbox" checked style="width: 20px; height: 20px; accent-color: var(--accent)" />
+                <input type="checkbox" id="setAutoBackup" checked style="width: 20px; height: 20px; accent-color: var(--accent)" />
               </div>
             </div>
           </div>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; gap: 1rem">
+        <div style="display: flex; justify-content: flex-end; gap: 1rem; margin-bottom: 2rem;">
           <button class="btn btn-secondary" onclick="location.reload()">Discard Changes</button>
           <button class="btn btn-primary" id="saveSettingsBtn" style="padding: 0 2rem">Save All Settings</button>
+        </div>
+
+        <!-- Medicines & Pricing Catalog -->
+        <div class="card" id="medicinesCatalogCard" style="margin-bottom: 2rem">
+          <div class="card-header">
+            <h3 class="card-title"><i class="fa-solid fa-pills"></i> Medicines & Pricing Catalog</h3>
+          </div>
+          <div class="card-body p-4" style="padding: 1.5rem">
+            <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem;">Manage remedies and unit prices used across billing and prescriptions.</p>
+            <div style="display: flex; gap: 10px; margin-bottom: 1rem; flex-wrap: wrap;">
+              <input type="text" id="newMedName" placeholder="Medicine Name (e.g. Arnica Montana 200)" style="margin: 0; flex: 2; min-width: 180px;" />
+              <input type="text" id="newMedPotency" placeholder="Potency (e.g. 200C)" style="margin: 0; flex: 1; min-width: 100px;" />
+              <input type="number" id="newMedPrice" placeholder="Price (₹)" min="0" style="margin: 0; flex: 1; min-width: 100px;" />
+              <input type="number" id="newMedStock" placeholder="Stock" min="0" value="20" style="margin: 0; width: 90px;" />
+              <button type="button" class="btn btn-primary" id="addCatalogMedBtn"><i class="fa-solid fa-plus"></i> Add</button>
+            </div>
+            <div id="medCatalogList" style="display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto;"></div>
+          </div>
+        </div>
+
+        <!-- Staff & Doctor Accounts (Admin Only) -->
+        <div class="card" id="staffAccountsCard" style="margin-bottom: 2rem; display: none;">
+          <div class="card-header">
+            <h3 class="card-title"><i class="fa-solid fa-users-gear"></i> Staff & Doctor Login Accounts</h3>
+          </div>
+          <div class="card-body p-4" style="padding: 1.5rem">
+            <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem;">Create login accounts for doctors or receptionists so they don't share the default admin credentials.</p>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 1rem;">
+              <input type="text" id="newUserFullName" placeholder="Full Name (e.g. Dr. Arjun K.)" />
+              <input type="text" id="newUserUsername" placeholder="Username (e.g. dr.arjun)" />
+              <input type="email" id="newUserEmail" placeholder="Email" />
+              <select id="newUserRole">
+                <option value="doctor">Doctor</option>
+                <option value="receptionist">Receptionist</option>
+                <option value="staff">Staff</option>
+                <option value="admin">Administrator</option>
+              </select>
+              <input type="password" id="newUserPassword" placeholder="Password (min 6 chars)" />
+              <button type="button" class="btn btn-primary" id="createStaffUserBtn"><i class="fa-solid fa-user-plus"></i> Create User</button>
+            </div>
+            <div id="staffUsersList" style="display: flex; flex-direction: column; gap: 8px;"></div>
+          </div>
         </div>
 
       </div>

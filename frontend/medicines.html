@@ -203,14 +203,19 @@
         <div class="form-row">
           <div class="form-group">
             <label for="patientName">Patient Name</label>
-            <input type="text" id="patientName" placeholder="Full name" required />
+            <input type="text" id="patientName" list="patientDatalist" placeholder="Type or select registered patient" autocomplete="off" required />
+            <datalist id="patientDatalist"></datalist>
           </div>
+          <div class="form-group">
+            <label for="aptDate">Appointment Date</label>
+            <input type="date" id="aptDate" required />
+          </div>
+        </div>
+        <div class="form-row">
           <div class="form-group">
             <label for="aptTime">Appointment Time</label>
             <input type="time" id="aptTime" required />
           </div>
-        </div>
-        <div class="form-row">
           <div class="form-group">
             <label for="aptDoctor">Doctor</label>
             <select id="aptDoctor" class="doctor-select" required>
@@ -219,11 +224,13 @@
               <option value="Dr. Arjun K.">Dr. Arjun K.</option>
             </select>
           </div>
-          <div class="form-group">
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="grid-column: span 2;">
             <label for="aptType">Visit Type</label>
             <select id="aptType" required>
               <option value="">Select Type</option>
-              <option value="New Consultation">New Consultation</option>
+              <option value="Consultation">Consultation</option>
               <option value="Follow-up">Follow-up</option>
               <option value="Emergency">Emergency</option>
             </select>
@@ -248,11 +255,12 @@
         <div class="form-row">
           <div class="form-group">
             <label for="prescPatient">Patient Name</label>
-            <input type="text" id="prescPatient" placeholder="Patient name" required />
+            <input type="text" id="prescPatient" list="patientDatalist" placeholder="Type or select patient" autocomplete="off" required />
           </div>
           <div class="form-group">
             <label for="prescMedicine">Medicine Name</label>
-            <input type="text" id="prescMedicine" placeholder="e.g. Arnica 200" required />
+            <input type="text" id="prescMedicine" list="medicineDatalist" placeholder="e.g. Arnica Montana 200" autocomplete="off" required />
+            <datalist id="medicineDatalist"></datalist>
           </div>
         </div>
         <div class="form-row">
@@ -263,6 +271,16 @@
           <div class="form-group">
             <label for="prescFreq">Frequency</label>
             <input type="text" id="prescFreq" placeholder="e.g. 3 times a day" required />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="prescDiagnosis">Diagnosis / Symptoms (optional)</label>
+            <input type="text" id="prescDiagnosis" placeholder="e.g. Migraine / Acute cold" />
+          </div>
+          <div class="form-group">
+            <label for="prescReviewDate">Next Review Date (optional)</label>
+            <input type="date" id="prescReviewDate" />
           </div>
         </div>
         <div class="form-actions">

@@ -207,14 +207,19 @@
         <div class="form-row">
           <div class="form-group">
             <label for="patientName">Patient Name</label>
-            <input type="text" id="patientName" placeholder="Full name" required />
+            <input type="text" id="patientName" list="patientDatalist" placeholder="Type or select registered patient" autocomplete="off" required />
+            <datalist id="patientDatalist"></datalist>
           </div>
+          <div class="form-group">
+            <label for="aptDate">Appointment Date</label>
+            <input type="date" id="aptDate" required />
+          </div>
+        </div>
+        <div class="form-row">
           <div class="form-group">
             <label for="aptTime">Appointment Time</label>
             <input type="time" id="aptTime" required />
           </div>
-        </div>
-        <div class="form-row">
           <div class="form-group">
             <label for="aptDoctor">Doctor</label>
             <select id="aptDoctor" class="doctor-select" required>
@@ -223,11 +228,13 @@
               <option value="Dr. Arjun K.">Dr. Arjun K.</option>
             </select>
           </div>
-          <div class="form-group">
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="grid-column: span 2;">
             <label for="aptType">Visit Type</label>
             <select id="aptType" required>
               <option value="">Select Type</option>
-              <option value="New Consultation">New Consultation</option>
+              <option value="Consultation">Consultation</option>
               <option value="Follow-up">Follow-up</option>
               <option value="Emergency">Emergency</option>
             </select>

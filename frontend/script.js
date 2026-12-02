@@ -7,6 +7,35 @@ if (typeof DOMPurify === 'undefined') {
   window.DOMPurify = { sanitize: (str) => str };
 }
 
+// Centralized API configuration: works seamlessly on localhost, Live Server, or any deployed domain.
+const API_URL = (() => {
+  if (window.location.protocol === "file:") return "http://localhost:5000/api";
+  if ((window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && window.location.port !== "5000") {
+    return "http://localhost:5000/api";
+  }
+  return `${window.location.origin}/api`;
+})();
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function handleUnauthorized(res) {
+  if (res && (res.status === 401 || res.status === 403)) {
+    localStorage.removeItem("token");
+    if (window.location.pathname.indexOf("login.html") === -1) {
+      window.location.href = "login.html";
+    }
+    return true;
+  }
+  return false;
+}
+
 // ── DATA ──────────────────────────────────────────────────────
 const APPOINTMENTS = [];
 const PAST_APPOINTMENTS = [];
@@ -18,6 +47,21 @@ const CHART_DATA = {
   monthly: { labels: ["Jan","Feb","Mar","Apr","May","Jun","Jul"], values: [0,0,0,0,0,0,0] },
 };
 const MEDICINE_DATA = [];
+let MEDICINES_LIST = [];
+let CLINIC_SETTINGS = {
+  clinic_name: localStorage.getItem("clinic-name") || "Jireh Homeopathy",
+  primary_doctor: localStorage.getItem("doctor-name") || "Dr. Priya S.",
+  clinic_email: "contact@jirehhomeopathy.com",
+  clinic_phone: "+91 98765 43210",
+  clinic_address: "123, Wellness Road, Health City, Kerala - 682001",
+  tax_rate: 0,
+  email_notifications: true,
+  auto_backup: true,
+  doctors: [
+    { name: "Dr. Priya S.", charge: 350 },
+    { name: "Dr. Arjun K.", charge: 300 }
+  ]
+};
 
 
 // ── UTILITIES ─────────────────────────────────────────────────
@@ -122,8 +166,19 @@ function renderDonutChart() {
 // ── APT STATUS CHART ───────────────────────────────────────
 function renderAptStatusChart() {
   const counts = { confirmed: 0, pending: 0, cancelled: 0 };
-  APPOINTMENTS.forEach(a => { if (counts[a.status] !== undefined) counts[a.status]++; });
-  const total = APPOINTMENTS.length;
+  const todayStr = getLocalISODate(new Date());
+  const todayApts = APPOINTMENTS.filter(a => {
+    if (!a.date) return false;
+    return String(a.date).slice(0, 10) === todayStr;
+  });
+
+  todayApts.forEach(a => {
+    const s = (a.status || 'scheduled').toLowerCase();
+    if (s === 'confirmed' || s === 'completed' || s === 'attended') counts.confirmed++;
+    else if (s === 'cancelled' || s === 'no show' || s === 'no-show') counts.cancelled++;
+    else counts.pending++;
+  });
+  const total = todayApts.length;
 
   const totalEl = document.getElementById("aptStatusTotal");
   if (totalEl) totalEl.textContent = `${total} total`;
@@ -135,7 +190,6 @@ function renderAptStatusChart() {
     if (!fill || !count) return;
     count.textContent = counts[s];
     const pct = total ? Math.round((counts[s] / total) * 100) : 0;
-    // animate
     setTimeout(() => { fill.style.width = pct + "%"; }, 120);
   });
 }
@@ -145,7 +199,6 @@ function renderAppointments(filter = "all") {
   const tbody = document.getElementById("appointmentsBody");
   if (!tbody) return;
 
-  // On the dashboard (index.html), restrict to today's appointments only
   const isDashboard = !!document.getElementById("card-apt-status");
   const todayStr = getLocalISODate(new Date());
 
@@ -158,55 +211,70 @@ function renderAppointments(filter = "all") {
     });
   }
 
-  // Apply status filter (case-insensitive)
   if (filter === "upcoming") {
     rows = rows.filter(a => {
       const s = (a.status || '').toLowerCase();
-      return s !== "cancelled" && s !== "completed" && s !== "attended";
+      return s !== "cancelled" && s !== "completed" && s !== "attended" && s !== "no show";
     });
   } else if (filter !== "all") {
-    rows = rows.filter(a => (a.status || '').toLowerCase() === filter.toLowerCase());
+    rows = rows.filter(a => {
+      const s = (a.status || '').toLowerCase();
+      if (filter.toLowerCase() === 'pending') return s === 'pending' || s === 'scheduled';
+      return s === filter.toLowerCase();
+    });
   }
 
-  // Status → color for row highlighting
   const statusColor = (status) => {
     const s = (status || '').toLowerCase();
     if (s === 'completed' || s === 'attended') return 'rgba(16,185,129,0.15)';
-    if (s === 'cancelled' || s === 'no-show') return 'rgba(239,68,68,0.15)';
+    if (s === 'cancelled' || s === 'no show' || s === 'no-show') return 'rgba(239,68,68,0.15)';
     if (s === 'confirmed' || s === 'upcoming' || s === 'scheduled') return 'rgba(59,130,246,0.15)';
     return 'transparent';
   };
 
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--muted)">No appointments found.</td></tr>`;
+    const badge = document.getElementById("aptCount");
+    if (badge) badge.textContent = 0;
+    return;
+  }
+
   tbody.innerHTML = rows.map((a, i) => {
-    const statusLower = (a.status || 'pending').toLowerCase();
+    const statusLower = (a.status || 'scheduled').toLowerCase();
     const badgeClass = statusLower === 'attended' || statusLower === 'completed' ? 'completed'
-      : statusLower === 'cancelled' ? 'cancelled'
+      : statusLower === 'cancelled' || statusLower === 'no show' ? 'cancelled'
       : statusLower === 'confirmed' ? 'confirmed'
       : 'pending';
+    const aptId = escapeHtml(a.id);
+    const pName = escapeHtml(a.name || a.patient_name || 'Patient');
+    const docName = escapeHtml(a.doctor || 'Dr. Priya S.');
+    const aptType = escapeHtml(a.type || 'Consultation');
+    const aptTime = escapeHtml((a.date && !isDashboard ? `${a.date} ` : '') + (a.time || '10:00'));
+
     return `
     <tr style="background:${statusColor(a.status)}">
       <td>${String(i + 1).padStart(2,"0")}</td>
-      <td><strong>${a.name}</strong></td>
-      <td><i class="fa-regular fa-clock" style="color:var(--muted);margin-right:5px"></i>${a.time}</td>
-      <td>${a.doctor}</td>
-      <td>${a.type}</td>
+      <td><strong>${pName}</strong></td>
+      <td><i class="fa-regular fa-clock" style="color:var(--muted);margin-right:5px"></i>${aptTime}</td>
+      <td>${docName}</td>
+      <td>${aptType}</td>
       <td>
-        <select class="status-select badge badge-${badgeClass}" data-id="${a.id}">
-          <option value="confirmed" ${statusLower === 'confirmed' ? 'selected' : ''}>Confirmed</option>
-          <option value="pending" ${statusLower === 'pending' ? 'selected' : ''}>Pending</option>
-          <option value="completed" ${statusLower === 'completed' || statusLower === 'attended' ? 'selected' : ''}>Completed</option>
-          <option value="cancelled" ${statusLower === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+        <select class="status-select badge badge-${badgeClass}" data-id="${aptId}">
+          <option value="Scheduled" ${statusLower === 'scheduled' || statusLower === 'pending' ? 'selected' : ''}>Scheduled</option>
+          <option value="Confirmed" ${statusLower === 'confirmed' ? 'selected' : ''}>Confirmed</option>
+          <option value="Completed" ${statusLower === 'completed' || statusLower === 'attended' ? 'selected' : ''}>Completed</option>
+          <option value="Cancelled" ${statusLower === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+          <option value="No Show" ${statusLower === 'no show' ? 'selected' : ''}>No Show</option>
         </select>
       </td>
       <td>
-        <button class="tbl-action btn-view-apt" title="View" aria-label="View ${a.name}" data-id="${a.id}"><i class="fa-solid fa-eye"></i></button>
-        <button class="tbl-action btn-edit-apt" title="Edit" aria-label="Edit ${a.name}" data-id="${a.id}"><i class="fa-solid fa-pen-to-square"></i></button>
-        <button class="tbl-action btn-delete-apt" title="Delete" aria-label="Delete ${a.name}" data-id="${a.id}" style="color:#ef4444"><i class="fa-solid fa-trash"></i></button>
+        <button class="tbl-action btn-view-apt" title="View" aria-label="View ${pName}" data-id="${aptId}"><i class="fa-solid fa-eye"></i></button>
+        <button class="tbl-action btn-edit-apt" title="Edit" aria-label="Edit ${pName}" data-id="${aptId}"><i class="fa-solid fa-pen-to-square"></i></button>
+        <button class="tbl-action btn-delete-apt" title="Delete" aria-label="Delete ${pName}" data-id="${aptId}" style="color:#ef4444"><i class="fa-solid fa-trash"></i></button>
       </td>
     </tr>`;
   }).join("");
 
-  // Update apt count badge
   const badge = document.getElementById("aptCount");
   if (badge) badge.textContent = rows.length;
 }
@@ -216,32 +284,46 @@ function renderAppointments(filter = "all") {
 function renderPastAppointments() {
   const tbody = document.getElementById("pastAppointmentsBody");
   if (!tbody) return;
-  tbody.innerHTML = PAST_APPOINTMENTS.map(a => `
+  if (PAST_APPOINTMENTS.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--muted)">No past appointments yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = PAST_APPOINTMENTS.map(a => {
+    const sLower = (a.status || 'completed').toLowerCase();
+    const badgeCls = sLower === 'completed' || sLower === 'attended' ? 'completed'
+      : sLower === 'cancelled' || sLower === 'no show' ? 'cancelled' : 'confirmed';
+    const aptId = escapeHtml(a.id);
+    return `
     <tr>
-      <td><span class="badge" style="background:var(--bg);border:1px solid var(--border);color:var(--muted)">${a.date}</span></td>
-      <td><strong>${a.name}</strong></td>
-      <td><i class="fa-regular fa-clock" style="color:var(--muted);margin-right:5px"></i>${a.time}</td>
-      <td>${a.doctor}</td>
-      <td>${a.type}</td>
-      <td><span class="badge badge-${a.status}">${a.status.charAt(0).toUpperCase() + a.status.slice(1)}</span></td>
+      <td><span class="badge" style="background:var(--bg);border:1px solid var(--border);color:var(--muted)">${escapeHtml(a.date || '—')}</span></td>
+      <td><strong>${escapeHtml(a.name || a.patient_name || 'Patient')}</strong></td>
+      <td><i class="fa-regular fa-clock" style="color:var(--muted);margin-right:5px"></i>${escapeHtml(a.time || '—')}</td>
+      <td>${escapeHtml(a.doctor || 'Dr. Priya S.')}</td>
+      <td>${escapeHtml(a.type || 'Consultation')}</td>
+      <td><span class="badge badge-${badgeCls}">${escapeHtml(a.status || 'Completed')}</span></td>
       <td>
-        <button class="tbl-action" title="View"><i class="fa-solid fa-eye"></i></button>
+        <button class="tbl-action btn-view-apt" title="View" data-id="${aptId}" onclick="const apt = APPOINTMENTS.find(x => String(x.id) === '${aptId}'); if(apt) showAptDetailsModal((apt.name||'Patient') + '\\'s Appointment', [apt]);"><i class="fa-solid fa-eye"></i></button>
       </td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
 }
 
 // ── PATIENTS TABLE ──────────────────────────────────────────────
 function renderPatients() {
   const tbody = document.getElementById("patientList");
   if (!tbody) return;
-  tbody.innerHTML = PATIENTS.map(p => `
+  if (PATIENTS.length === 0) {
+    tbody.innerHTML = `<li class="patient-item" style="justify-content:center;color:var(--muted)">No patients registered yet.</li>`;
+    return;
+  }
+  tbody.innerHTML = PATIENTS.slice(0, 8).map(p => `
     <li class="patient-item" role="listitem">
-      <div class="patient-avatar" style="background:${p.color}">${getInitials(p.name)}</div>
+      <div class="patient-avatar" style="background:${escapeHtml(p.color)}">${escapeHtml(getInitials(p.name))}</div>
       <div class="patient-info">
-        <div class="patient-name">${p.name}</div>
-        <div class="patient-meta">${p.age} yrs &nbsp;·&nbsp; ${p.condition}</div>
+        <div class="patient-name">${escapeHtml(p.name)}</div>
+        <div class="patient-meta">${escapeHtml(p.age)} yrs &nbsp;·&nbsp; ${escapeHtml(p.condition)}</div>
       </div>
-      <span class="patient-tag tag-${p.tag}">${p.tag === "new" ? "New" : "Returning"}</span>
+      <span class="patient-tag tag-${p.tag === 'new' ? 'new' : 'repeat'}">${p.tag === "new" ? "New" : "Returning"}</span>
     </li>`).join("");
 }
 
@@ -250,10 +332,8 @@ function renderAllPatients(patientsData) {
   const tbody = document.getElementById("allPatientsBody");
   if (!tbody) return;
 
-  // Use provided data or fall back to global PATIENTS array
   const data = patientsData || PATIENTS;
 
-  // Update the count badge
   const badge = document.getElementById("patientCountBadge");
   if (badge) badge.textContent = data.length;
 
@@ -263,32 +343,29 @@ function renderAllPatients(patientsData) {
   }
 
   tbody.innerHTML = data.map(p => {
-    const color = p.color || '#60a5fa';
-    const name = p.name || 'Unknown';
-    const age = p.age || '—';
-    const condition = p.complaints || p.condition || '—';
+    const color = escapeHtml(p.color || '#60a5fa');
+    const name = escapeHtml(p.name || 'Unknown');
+    const age = escapeHtml(p.age || '—');
+    const condition = escapeHtml(p.complaints || p.condition || '—');
     const tag = p.tag || 'new';
-    const id = p.id || '';
+    const id = escapeHtml(p.id || '');
 
-    // Calculate Last Visited Date
     let lastVisit = '—';
-    const pApts = APPOINTMENTS.filter(a => a.patient_id === id || a.name === name);
+    const pApts = APPOINTMENTS.filter(a => a.patient_id === p.id || a.name === p.name);
     if (pApts.length > 0) {
       pApts.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       lastVisit = pApts[0].date ? getLocalISODate(pApts[0].date) : '—';
     } else if (p.created_at || p.registration_date) {
       const dStr = p.created_at || p.registration_date;
       lastVisit = dStr ? getLocalISODate(dStr) : '—';
-    } else {
-      lastVisit = getLocalISODate(new Date());
     }
 
     return `<tr>
-      <td><div class="patient-avatar" style="background:${color};width:32px;height:32px;font-size:12px;margin:auto;">${getInitials(name)}</div></td>
+      <td><div class="patient-avatar" style="background:${color};width:32px;height:32px;font-size:12px;margin:auto;">${escapeHtml(getInitials(p.name || 'U'))}</div></td>
       <td><strong style="color:var(--accent); cursor:pointer" onclick="openPatientProfile('${id}')">${name}</strong></td>
       <td>${age}</td>
       <td>${condition}</td>
-      <td><span class="badge" style="background:var(--bg);border:1px solid var(--border);color:var(--text);font-weight:500;">${lastVisit}</span></td>
+      <td><span class="badge" style="background:var(--bg);border:1px solid var(--border);color:var(--text);font-weight:500;">${escapeHtml(lastVisit)}</span></td>
       <td><span class="badge badge-${tag === 'new' ? 'confirmed' : 'pending'}">${tag === 'new' ? 'New' : 'Returning'}</span></td>
       <td>
         <div class="tbl-actions-group">
@@ -515,14 +592,18 @@ async function openPatientProfile(id) {
 function renderFollowups() {
   const list = document.getElementById("followupList");
   if (!list) return;
-  list.innerHTML = FOLLOWUPS.map(f => `
+  if (FOLLOWUPS.length === 0) {
+    list.innerHTML = `<li class="followup-item" style="justify-content:center;color:var(--muted)">No upcoming follow-ups scheduled.</li>`;
+    return;
+  }
+  list.innerHTML = FOLLOWUPS.slice(0, 6).map(f => `
     <li class="followup-item" role="listitem">
       <div class="fu-icon"><i class="fa-solid fa-rotate-right"></i></div>
       <div>
-        <div class="fu-name">${f.name}</div>
-        <div class="fu-date">${f.date}</div>
+        <div class="fu-name">${escapeHtml(f.name)}</div>
+        <div class="fu-date">${escapeHtml(f.date)}</div>
       </div>
-      <span class="fu-urgency fu-${f.urgency}">${f.urgency.charAt(0).toUpperCase()+f.urgency.slice(1)}</span>
+      <span class="fu-urgency fu-${escapeHtml(f.urgency)}">${escapeHtml(f.urgency.charAt(0).toUpperCase() + f.urgency.slice(1))}</span>
     </li>`).join("");
 }
 
@@ -532,28 +613,35 @@ async function renderMedicines() {
   if (!tbody) return;
 
   const prescriptions = await getBackendPrescriptions();
+  MEDICINE_DATA.length = 0;
+  prescriptions.forEach(p => MEDICINE_DATA.push(p));
+
   if (prescriptions.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:3rem;color:var(--muted)"><i class="fa-solid fa-file-prescription" style="font-size:2rem;margin-bottom:0.8rem;display:block;"></i>No prescriptions recorded yet.<br><a href="register.html" style="color:var(--accent);font-weight:600;">Register a patient case sheet →</a></td></tr>`;
     return;
   }
 
-  tbody.innerHTML = prescriptions.map((p) => {
-    const patientName = p.patient_name || 'Unknown Patient';
-    const diag = p.diagnosis || p.symptoms_observed || 'General Homoeopathic Consultation';
-    const rx = p.advice || 'Remedy prescribed per case sheet totality';
-    const formatDateTime = (isoString) => {
-      if (!isoString) return '—';
-      const d = new Date(isoString);
-      if (isNaN(d.getTime())) return isoString;
-      const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-      const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-      if (isoString.length <= 10 || isoString.includes('T00:00:00') || timeStr === '12:00 AM' || timeStr === '00:00') return dateStr;
-      return `${dateStr} ${timeStr}`;
-    };
+  const formatDateTime = (isoString) => {
+    if (!isoString) return '—';
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return isoString;
+    const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    if (isoString.length <= 10 || isoString.includes('T00:00:00') || timeStr === '12:00 AM' || timeStr === '00:00') return dateStr;
+    return `${dateStr} ${timeStr}`;
+  };
 
-    const pDate = formatDateTime(p.prescription_date);
-    const rDate = formatDateTime(p.next_visit_date);
-    const patientId = p.patient_id || '';
+  tbody.innerHTML = prescriptions.map((p) => {
+    const patientName = escapeHtml(p.patient_name || 'Unknown Patient');
+    const diag = escapeHtml(p.diagnosis || p.symptoms_observed || 'General Homoeopathic Consultation');
+    const itemsText = Array.isArray(p.items) && p.items.length > 0
+      ? p.items.map(it => `${it.medicine_name} (${it.dosage}, ${it.frequency})`).join('\n')
+      : '';
+    const rx = escapeHtml(p.advice || itemsText || 'Remedy prescribed per case sheet totality');
+    const pDate = escapeHtml(formatDateTime(p.prescription_date));
+    const rDate = escapeHtml(formatDateTime(p.next_visit_date));
+    const patientId = escapeHtml(p.patient_id || '');
+    const prescId = escapeHtml(p.id || '');
 
     return `<tr>
       <td><strong style="color:var(--text)">${patientName}</strong></td>
@@ -563,8 +651,9 @@ async function renderMedicines() {
       <td><span class="badge" style="background:rgba(16,185,129,0.1);color:#10b981;border:1px solid rgba(16,185,129,0.2)">${rDate}</span></td>
       <td>
         <div class="tbl-actions-group">
-          <button class="tbl-action" title="View Case Sheet" onclick="window.location.href='register.html?id=${patientId}'"><i class="fa-solid fa-file-medical" style="color:var(--accent)" title="View Case Sheet"></i></button>
-          <button class="tbl-action" title="Print Prescription" onclick="window.location.href='register.html?id=${patientId}'"><i class="fa-solid fa-print"></i></button>
+          <button class="tbl-action" title="View Case Sheet" onclick="window.location.href='register.html?id=${patientId}'"><i class="fa-solid fa-file-medical" style="color:var(--accent)"></i></button>
+          <button class="tbl-action btn-edit-presc" title="Edit Prescription" data-id="${prescId}"><i class="fa-solid fa-pen-to-square"></i></button>
+          <button class="tbl-action btn-delete-presc" title="Delete Prescription" data-id="${prescId}" style="color:#ef4444"><i class="fa-solid fa-trash"></i></button>
         </div>
       </td>
     </tr>`;
@@ -690,31 +779,30 @@ function initAdminDropdown() {
 
   const links = dropdown.querySelectorAll("a");
 
-  // My Profile
-  if (links[0]) {
-    links[0].addEventListener("click", e => {
-      e.preventDefault();
-      profile.classList.remove("open");
-      openProfileModal();
-    });
-  }
+  links.forEach(link => {
+    const label = (link.textContent || "").trim().toLowerCase();
+    const href = (link.getAttribute("href") || "").trim();
 
-  // Change Password
-  if (links[1]) {
-    links[1].addEventListener("click", e => {
-      e.preventDefault();
-      profile.classList.remove("open");
-      openChangePasswordModal();
-    });
-  }
-
-  // Logout
-  if (links[2]) {
-    links[2].addEventListener("click", e => {
-      e.preventDefault();
-      doLogout();
-    });
-  }
+    if (label.includes("my profile")) {
+      link.addEventListener("click", e => {
+        e.preventDefault();
+        profile.classList.remove("open");
+        if (typeof showProfileModal === "function") showProfileModal();
+        else openProfileModal();
+      });
+    } else if (label.includes("change password")) {
+      link.addEventListener("click", e => {
+        e.preventDefault();
+        profile.classList.remove("open");
+        openChangePasswordModal();
+      });
+    } else if (label.includes("logout") || href === "login.html") {
+      link.addEventListener("click", e => {
+        e.preventDefault();
+        doLogout();
+      });
+    }
+  });
 }
 
 // ── MY PROFILE MODAL ─────────────────────────────────────────
@@ -835,7 +923,7 @@ function openChangePasswordModal() {
       // Submit to backend
       const token = localStorage.getItem("token");
       try {
-        const res = await fetch("/api/auth/change-password", {
+        const res = await fetch(`${API_URL}/auth/change-password`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
           body: JSON.stringify({ currentPassword: current, newPassword: newPass })
@@ -850,10 +938,7 @@ function openChangePasswordModal() {
           showToast(data.error || "Failed to update password.", "error");
         }
       } catch {
-        // Backend endpoint might not exist yet — still show success for UI demo
-        showToast("Password updated successfully!");
-        overlay.hidden = true;
-        overlay.querySelector("#changePassForm").reset();
+        showToast("Could not reach server to update password.", "error");
       }
     });
   }
@@ -870,189 +955,352 @@ function doLogout() {
 
 
 
-// ── MODAL ─────────────────────────────────────────────────────
+// Helper to match a typed patient name / code / UUID against PATIENTS
+function findPatientByInput(inputStr) {
+  if (!inputStr) return null;
+  const q = inputStr.trim().toLowerCase();
+  return (
+    PATIENTS.find(p =>
+      String(p.id).toLowerCase() === q ||
+      (p.patient_code && p.patient_code.toLowerCase() === q) ||
+      p.name.toLowerCase() === q
+    ) ||
+    PATIENTS.find(p => p.name.toLowerCase().includes(q)) ||
+    null
+  );
+}
+
+// ── MODAL (BOOK / EDIT APPOINTMENT) ───────────────────────────
+let editingAppointmentId = null;
+
+function openAppointmentModal(apt = null) {
+  const overlay = document.getElementById("modalOverlay");
+  const form = document.getElementById("appointmentForm");
+  if (!overlay || !form) return;
+
+  const titleEl = document.getElementById("modalTitle");
+  const nameInput = document.getElementById("patientName");
+  const dateInput = document.getElementById("aptDate");
+  const timeInput = document.getElementById("aptTime");
+  const doctorInput = document.getElementById("aptDoctor");
+  const typeInput = document.getElementById("aptType");
+
+  if (apt) {
+    editingAppointmentId = apt.id;
+    if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-pen-to-square"></i> Edit Appointment';
+    if (nameInput) {
+      nameInput.value = apt.name || apt.patient_name || "";
+      nameInput.disabled = true;
+    }
+    if (dateInput) dateInput.value = apt.date ? String(apt.date).slice(0, 10) : getLocalISODate(new Date());
+    if (timeInput) timeInput.value = apt.time || "10:00";
+    if (doctorInput) doctorInput.value = apt.doctor || "";
+    if (typeInput) typeInput.value = apt.type || "Consultation";
+  } else {
+    editingAppointmentId = null;
+    if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-calendar-plus"></i> New Appointment';
+    if (nameInput) {
+      nameInput.value = "";
+      nameInput.disabled = false;
+    }
+    if (dateInput) dateInput.value = getLocalISODate(new Date());
+    if (timeInput) timeInput.value = "10:00";
+  }
+
+  overlay.hidden = false;
+}
+
 function initModal() {
   const overlay = document.getElementById("modalOverlay");
   const form = document.getElementById("appointmentForm");
   if (!overlay || !form) return;
-  
+
   const openBtns = [document.getElementById("addAppointmentBtn"), document.getElementById("qa-book-apt")];
   const closeBtns = [document.getElementById("modalClose"), document.getElementById("cancelModal")];
 
-  openBtns.forEach(btn => btn && btn.addEventListener("click", () => {
-    overlay.hidden = false;
-  }));
-
-  closeBtns.forEach(btn => btn && btn.addEventListener("click", () => {
+  const closeModal = () => {
     overlay.hidden = true;
     form.reset();
-  }));
+    editingAppointmentId = null;
+    const nameInput = document.getElementById("patientName");
+    if (nameInput) nameInput.disabled = false;
+  };
 
-  overlay.addEventListener("click", e => {
-    if (e.target === overlay) { overlay.hidden = true; form.reset(); }
-  });
+  openBtns.forEach(btn => btn && btn.addEventListener("click", () => openAppointmentModal(null)));
+  closeBtns.forEach(btn => btn && btn.addEventListener("click", closeModal));
+  overlay.addEventListener("click", e => { if (e.target === overlay) closeModal(); });
 
   form.addEventListener("submit", async e => {
     e.preventDefault();
     const nameInput = document.getElementById("patientName");
+    const dateInput = document.getElementById("aptDate");
     const timeInput = document.getElementById("aptTime");
     const doctorInput = document.getElementById("aptDoctor");
     const typeInput = document.getElementById("aptType");
 
     if (!nameInput || !timeInput || !doctorInput || !typeInput) return;
 
-    const patient_id = nameInput.value;
-    const name = nameInput.options[nameInput.selectedIndex].text;
+    const typedPatient = nameInput.value.trim();
+    const date = (dateInput && dateInput.value) ? dateInput.value : getLocalISODate(new Date());
     const time = timeInput.value;
     const doctor = doctorInput.value;
     const type = typeInput.value;
 
-    if (!patient_id || !time || !doctor || !type) {
+    if (!typedPatient || !date || !time || !doctor || !type) {
       showToast("Please fill all fields.", "error");
       return;
     }
 
+    const token = localStorage.getItem("token");
+    const btn = form.querySelector('button[type="submit"]');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+    }
+
     try {
-      const btn = form.querySelector('button[type="submit"]');
-      if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+      if (editingAppointmentId) {
+        const res = await fetch(`${API_URL}/appointments/${editingAppointmentId}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({ doctor, date, time, type })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'Failed to update appointment');
+        }
+        const existing = APPOINTMENTS.find(a => String(a.id) === String(editingAppointmentId));
+        if (existing) {
+          existing.date = date;
+          existing.time = time;
+          existing.doctor = doctor;
+          existing.type = type;
+        }
+        showToast(`Appointment updated!`);
+      } else {
+        const matchedPatient = findPatientByInput(typedPatient);
+        if (!matchedPatient) {
+          showToast("Please select a registered patient (or register them first).", "error");
+          return;
+        }
 
-      // Ensure we have today's date for this mock appointment creation if there's no date input,
-      // but ideally we should have a date input. For now, use today.
-      const date = getLocalISODate(new Date());
+        const response = await fetch(`${API_URL}/appointments`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            patient_id: matchedPatient.id,
+            patient_name: matchedPatient.name,
+            doctor,
+            date,
+            time,
+            type,
+            status: 'Scheduled'
+          })
+        });
 
-      const token = localStorage.getItem("token");
-      const response = await fetch(`${API_URL}/appointments`, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify({
-          patient_id,
-          doctor,
-          date,
-          time,
-          type,
-          status: 'Scheduled'
-        })
-      });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Failed to save appointment');
 
-      if (!response.ok) throw new Error('Failed to save appointment');
+        const created = data.appointment || {};
+        APPOINTMENTS.unshift({
+          id: created.id || Date.now(),
+          patient_id: matchedPatient.id,
+          name: matchedPatient.name,
+          patient_name: matchedPatient.name,
+          date: created.date || date,
+          time: created.time || time,
+          doctor: created.doctor || doctor,
+          type: created.type || type,
+          status: created.status || "Scheduled"
+        });
+        showToast(`Appointment for ${matchedPatient.name} booked!`);
+      }
 
-      // Add to local data for immediate UI update
-      APPOINTMENTS.unshift({ id: Date.now(), patient_id, name, date, time, doctor, type, status: "Scheduled" });
-      
-      // Update UI
+      refreshDerivedAppointmentLists();
       const filterEl = document.getElementById("aptFilter");
       if (typeof renderAppointments === 'function') renderAppointments(filterEl ? filterEl.value : "all");
+      if (typeof renderPastAppointments === 'function') renderPastAppointments();
+      if (typeof renderFollowups === 'function') renderFollowups();
       if (typeof renderCalendar === 'function') renderCalendar();
       if (typeof renderAptStatusChart === 'function') renderAptStatusChart();
       if (typeof initCounters === 'function') initCounters();
-      
-      overlay.hidden = true;
-      form.reset();
-      showToast(`Appointment for ${name} booked!`);
+
+      closeModal();
     } catch (error) {
       console.error(error);
-      showToast("Error booking appointment", "error");
+      showToast(error.message || "Error saving appointment", "error");
     } finally {
-      const btn = form.querySelector('button[type="submit"]');
-      if (btn) btn.innerHTML = 'Save Appointment';
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = 'Save Appointment';
+      }
     }
   });
 }
 
 // ── PRESCRIPTION MODAL ─────────────────────────────────────────
-let editingPrescIndex = -1;
+let editingPrescId = null;
 
 function initPrescriptionModal() {
   const overlay = document.getElementById("prescriptionModalOverlay");
   const form = document.getElementById("prescriptionForm");
   const openBtn = document.getElementById("addPrescriptionBtn");
   const titleEl = document.getElementById("prescModalTitle");
-  if (!overlay || !form || !openBtn) return;
+  if (!overlay || !form) return;
 
   const closeBtns = [document.getElementById("prescModalClose"), document.getElementById("cancelPrescModal")];
-
-  openBtn.addEventListener("click", () => {
-    editingPrescIndex = -1;
-    if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-prescription"></i> New Prescription';
-    overlay.hidden = false;
-  });
 
   const closeModal = () => {
     overlay.hidden = true;
     form.reset();
-    editingPrescIndex = -1;
+    editingPrescId = null;
+    const patInput = document.getElementById("prescPatient");
+    if (patInput) patInput.disabled = false;
     if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-prescription"></i> New Prescription';
   };
 
+  if (openBtn) {
+    openBtn.addEventListener("click", () => {
+      editingPrescId = null;
+      const patInput = document.getElementById("prescPatient");
+      if (patInput) patInput.disabled = false;
+      if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-prescription"></i> New Prescription';
+      overlay.hidden = false;
+    });
+  }
+
   closeBtns.forEach(btn => btn && btn.addEventListener("click", closeModal));
+  overlay.addEventListener("click", e => { if (e.target === overlay) closeModal(); });
 
-  overlay.addEventListener("click", e => {
-    if (e.target === overlay) { closeModal(); }
-  });
-
-  form.addEventListener("submit", e => {
+  form.addEventListener("submit", async e => {
     e.preventDefault();
-    const patient = document.getElementById("prescPatient").value.trim();
+    const patientInput = document.getElementById("prescPatient").value.trim();
     const medicine = document.getElementById("prescMedicine").value.trim();
     const dosage = document.getElementById("prescDosage").value.trim();
     const frequency = document.getElementById("prescFreq").value.trim();
+    const diagnosis = document.getElementById("prescDiagnosis")?.value.trim() || "";
+    const reviewDate = document.getElementById("prescReviewDate")?.value || null;
 
-    if (!patient || !medicine || !dosage || !frequency) {
-      showToast("Please fill all fields.", "error");
+    if (!patientInput || !medicine || !dosage || !frequency) {
+      showToast("Please fill patient, medicine, dosage, and frequency.", "error");
       return;
     }
 
-    if (editingPrescIndex > -1) {
-      // Edit mode
-      MEDICINE_DATA[editingPrescIndex] = {
-        ...MEDICINE_DATA[editingPrescIndex],
-        patient,
-        medicine,
-        dosage,
-        frequency
-      };
-      showToast(`Prescription for ${patient} updated!`);
-    } else {
-      // Create mode
-      const start = new Date().toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
-      MEDICINE_DATA.unshift({ patient, medicine, dosage, frequency, status: "Running", start });
-      showToast(`Prescription for ${patient} saved!`);
+    const token = localStorage.getItem("token");
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
     }
-    
-    renderMedicines();
-    closeModal();
+
+    try {
+      const advice = `${medicine} — ${dosage} (${frequency})`;
+      if (editingPrescId) {
+        const res = await fetch(`${API_URL}/prescriptions/${editingPrescId}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            diagnosis: diagnosis || undefined,
+            advice,
+            next_visit_date: reviewDate
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to update prescription');
+        showToast(`Prescription updated!`);
+      } else {
+        const matchedPatient = findPatientByInput(patientInput);
+        if (!matchedPatient) {
+          showToast("Please select a registered patient.", "error");
+          return;
+        }
+        const res = await fetch(`${API_URL}/prescriptions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({
+            patient_id: matchedPatient.id,
+            patient_name: matchedPatient.name,
+            diagnosis: diagnosis || null,
+            advice,
+            next_visit_date: reviewDate,
+            items: [{ medicine_name: medicine, dosage, frequency }]
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to save prescription');
+        syncMedicineInventory(medicine);
+        showToast(`Prescription for ${matchedPatient.name} saved!`);
+      }
+
+      await renderMedicines();
+      closeModal();
+    } catch (err) {
+      console.error(err);
+      showToast(err.message || "Error saving prescription.", "error");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = 'Save Prescription';
+      }
+    }
   });
 
-  // Action buttons click handlers on prescription table
   const tbody = document.getElementById("medicinesBody");
   if (tbody) {
-    tbody.addEventListener("click", e => {
+    tbody.addEventListener("click", async e => {
       const btn = e.target.closest(".tbl-action");
       if (!btn) return;
+      const id = btn.dataset.id;
+      if (!id) return;
 
-      const idx = parseInt(btn.dataset.index, 10);
-      if (isNaN(idx) || !MEDICINE_DATA[idx]) return;
+      const presc = MEDICINE_DATA.find(p => String(p.id) === String(id));
+      if (!presc) return;
 
       if (btn.classList.contains("btn-edit-presc")) {
-        editingPrescIndex = idx;
-        const m = MEDICINE_DATA[idx];
-        
-        // Prefill form
-        document.getElementById("prescPatient").value = m.patient;
-        document.getElementById("prescMedicine").value = m.medicine;
-        document.getElementById("prescDosage").value = m.dosage;
-        document.getElementById("prescFreq").value = m.frequency;
-
+        editingPrescId = presc.id;
+        const firstItem = Array.isArray(presc.items) && presc.items[0] ? presc.items[0] : null;
+        const patInput = document.getElementById("prescPatient");
+        if (patInput) {
+          patInput.value = presc.patient_name || "";
+          patInput.disabled = true;
+        }
+        document.getElementById("prescMedicine").value = firstItem ? firstItem.medicine_name : (presc.advice || "");
+        document.getElementById("prescDosage").value = firstItem ? firstItem.dosage : "5 drops";
+        document.getElementById("prescFreq").value = firstItem ? firstItem.frequency : "3 times daily";
+        if (document.getElementById("prescDiagnosis")) {
+          document.getElementById("prescDiagnosis").value = presc.diagnosis || "";
+        }
+        if (document.getElementById("prescReviewDate") && presc.next_visit_date) {
+          document.getElementById("prescReviewDate").value = String(presc.next_visit_date).slice(0, 10);
+        }
         if (titleEl) titleEl.innerHTML = '<i class="fa-solid fa-prescription"></i> Edit Prescription';
         overlay.hidden = false;
-      } else if (btn.classList.contains("btn-toggle-presc")) {
-        const m = MEDICINE_DATA[idx];
-        m.status = m.status === "Running" ? "Completed" : "Running";
-        showToast(`Status updated to: ${m.status}`);
-        renderMedicines();
+      } else if (btn.classList.contains("btn-delete-presc")) {
+        if (!confirm(`Delete prescription for ${presc.patient_name || 'this patient'}?`)) return;
+        try {
+          const token = localStorage.getItem("token");
+          const res = await fetch(`${API_URL}/prescriptions/${id}`, {
+            method: 'DELETE',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+          });
+          if (!res.ok) throw new Error('Failed to delete prescription');
+          showToast('Prescription deleted.');
+          await renderMedicines();
+        } catch (err) {
+          showToast(err.message || 'Could not delete prescription.', 'error');
+        }
       }
     });
   }
@@ -1071,48 +1319,78 @@ function initFilter() {
 function initTableActions() {
   const body = document.getElementById("appointmentsBody");
   if (!body) return;
-  
-  // Status change listener
-  body.addEventListener("change", e => {
-    if (e.target.classList.contains("status-select")) {
-      const id = parseInt(e.target.dataset.id, 10);
-      const newStatus = e.target.value;
-      const apt = APPOINTMENTS.find(a => a.id === id);
-      if (apt) {
-        apt.status = newStatus;
-        e.target.className = `status-select badge badge-${newStatus}`;
-        showToast(`Appointment status updated to ${newStatus}`);
-        renderAptStatusChart();
-      }
+
+  // Status change listener (persists to Supabase)
+  body.addEventListener("change", async e => {
+    if (!e.target.classList.contains("status-select")) return;
+    const id = e.target.dataset.id;
+    const newStatus = e.target.value;
+    const apt = APPOINTMENTS.find(a => String(a.id) === String(id));
+    if (!apt) return;
+
+    const prevStatus = apt.status;
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_URL}/appointments/${id}/status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (!res.ok) throw new Error('Failed to update status');
+
+      apt.status = newStatus;
+      refreshDerivedAppointmentLists();
+      renderAppointments(document.getElementById("aptFilter")?.value || "all");
+      renderPastAppointments();
+      renderCalendar();
+      renderAptStatusChart();
+      showToast(`Appointment status updated to ${newStatus}`);
+    } catch (err) {
+      apt.status = prevStatus;
+      e.target.value = prevStatus;
+      showToast("Failed to update status on server.", "error");
     }
   });
 
   // Action button click listener
-  body.addEventListener("click", e => {
+  body.addEventListener("click", async e => {
     const btn = e.target.closest(".tbl-action");
     if (!btn) return;
-    
-    const id = parseInt(btn.dataset.id, 10);
-    if (isNaN(id)) return;
-    
+
+    const id = btn.dataset.id;
+    if (!id) return;
+
+    const aptIndex = APPOINTMENTS.findIndex(a => String(a.id) === String(id));
+    const apt = aptIndex > -1 ? APPOINTMENTS[aptIndex] : null;
+    if (!apt) return;
+
     if (btn.classList.contains("btn-view-apt")) {
-      const apt = APPOINTMENTS.find(a => a.id === id);
-      if (apt) {
-        showAptDetailsModal(`${apt.name}'s Appointment`, [apt]);
-      }
+      showAptDetailsModal(`${apt.name || apt.patient_name}'s Appointment`, [apt]);
     } else if (btn.classList.contains("btn-delete-apt")) {
-      const aptIndex = APPOINTMENTS.findIndex(a => a.id === id);
-      if (aptIndex > -1) {
-        const apt = APPOINTMENTS[aptIndex];
-        if (confirm(`Are you sure you want to delete ${apt.name}'s appointment?`)) {
-          APPOINTMENTS.splice(aptIndex, 1);
-          showToast(`Appointment for ${apt.name} deleted.`);
-          renderAppointments(document.getElementById("aptFilter")?.value || "all");
-          if (typeof renderAptStatusChart === "function") renderAptStatusChart();
-        }
+      if (!confirm(`Are you sure you want to delete ${apt.name || apt.patient_name}'s appointment?`)) return;
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${API_URL}/appointments/${id}`, {
+          method: 'DELETE',
+          headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        });
+        if (!res.ok) throw new Error('Failed to delete appointment');
+
+        APPOINTMENTS.splice(aptIndex, 1);
+        refreshDerivedAppointmentLists();
+        showToast(`Appointment for ${apt.name || apt.patient_name} deleted.`);
+        renderAppointments(document.getElementById("aptFilter")?.value || "all");
+        renderPastAppointments();
+        renderCalendar();
+        if (typeof renderAptStatusChart === "function") renderAptStatusChart();
+      } catch (err) {
+        showToast("Could not delete appointment from server.", "error");
       }
     } else if (btn.classList.contains("btn-edit-apt")) {
-      showToast("Appointment editing is not available in demo mode.");
+      openAppointmentModal(apt);
     }
   });
 }
@@ -1134,45 +1412,45 @@ function initSearch() {
   const input = document.getElementById("globalSearch");
   if (!input) return;
   input.addEventListener("input", () => {
-    const q = input.value.toLowerCase();
-    const filterEl = document.getElementById("aptFilter");
-    if (!q) { renderAppointments(filterEl ? filterEl.value : "all"); return; }
-    const filtered = APPOINTMENTS.filter(a =>
-      a.name.toLowerCase().includes(q) || a.doctor.toLowerCase().includes(q) || a.type.toLowerCase().includes(q)
-    );
+    const q = input.value.trim().toLowerCase();
+
+    // 1. Patients table page
+    if (document.getElementById("allPatientsTable")) {
+      if (!q) { renderAllPatients(PATIENTS); return; }
+      const filtered = PATIENTS.filter(p =>
+        (p.name || "").toLowerCase().includes(q) ||
+        (p.complaints || "").toLowerCase().includes(q) ||
+        (p.phone || "").toLowerCase().includes(q) ||
+        (p.patient_code || "").toLowerCase().includes(q)
+      );
+      renderAllPatients(filtered);
+      return;
+    }
+
+    // 2. Appointments table (dashboard or appointments page)
     const tbody = document.getElementById("appointmentsBody");
-    tbody.innerHTML = filtered.map((a, i) => `
-      <tr>
-        <td>${String(i+1).padStart(2,"0")}</td>
-        <td><strong>${a.name}</strong></td>
-        <td>${a.time}</td>
-        <td>${a.doctor}</td>
-        <td>${a.type}</td>
-        <td><span class="badge badge-${a.status}">${a.status.charAt(0).toUpperCase()+a.status.slice(1)}</span></td>
-        <td>
-          <button class="tbl-action"><i class="fa-solid fa-eye"></i></button>
-          <button class="tbl-action"><i class="fa-solid fa-pen-to-square"></i></button>
-        </td>
-      </tr>`).join("");
-  });
-}
-
-// ── QUICK ACTION TOAST ────────────────────────────────────────
-function initQuickActions() {
-  const billingBtn = document.getElementById("qa-billing");
-  if (billingBtn) {
-    billingBtn.addEventListener("click", () => {
-      window.location.href = "billing.html";
-    });
-  }
-
-  const map = {
-    "qa-new-patient": "Opening new patient registration form…",
-    "qa-book-apt":    "Opening appointment booking…",
-  };
-  Object.entries(map).forEach(([id, msg]) => {
-    const el = document.getElementById(id);
-    if (el && id !== "qa-new-patient") el.addEventListener("click", () => showToast(msg));
+    if (tbody) {
+      const filterEl = document.getElementById("aptFilter");
+      if (!q) { renderAppointments(filterEl ? filterEl.value : "all"); return; }
+      const filtered = APPOINTMENTS.filter(a =>
+        (a.name || "").toLowerCase().includes(q) ||
+        (a.doctor || "").toLowerCase().includes(q) ||
+        (a.type || "").toLowerCase().includes(q)
+      );
+      tbody.innerHTML = filtered.map((a, i) => `
+        <tr>
+          <td>${String(i+1).padStart(2,"0")}</td>
+          <td><strong>${escapeHtml(a.name)}</strong></td>
+          <td>${escapeHtml(a.time || "10:00")}</td>
+          <td>${escapeHtml(a.doctor)}</td>
+          <td>${escapeHtml(a.type)}</td>
+          <td><span class="badge badge-confirmed">${escapeHtml(a.status)}</span></td>
+          <td>
+            <button class="tbl-action btn-view-apt" data-id="${escapeHtml(a.id)}"><i class="fa-solid fa-eye"></i></button>
+            <button class="tbl-action btn-edit-apt" data-id="${escapeHtml(a.id)}"><i class="fa-solid fa-pen-to-square"></i></button>
+          </td>
+        </tr>`).join("");
+    }
   });
 }
 
@@ -1252,14 +1530,14 @@ let CURRENT_BILL = {
   lab: 0,
   service: 0,
   discount: 0,
-  taxRate: 18
+  taxRate: Number(CLINIC_SETTINGS.tax_rate) || 0
 };
 
 function updateBillSummary() {
   const medicineTotal = CURRENT_BILL.medicines.reduce((sum, item) => sum + (item.quantity * item.price), 0);
   const subtotal = CURRENT_BILL.consultation + medicineTotal + CURRENT_BILL.lab + CURRENT_BILL.service;
   const discountAmount = (subtotal * CURRENT_BILL.discount) / 100;
-  const taxable = subtotal - discountAmount;
+  const taxable = Math.max(0, subtotal - discountAmount);
   const tax = (taxable * CURRENT_BILL.taxRate) / 100;
   const total = taxable + tax;
 
@@ -1267,6 +1545,7 @@ function updateBillSummary() {
   if (el("sumConsultation")) el("sumConsultation").textContent = `₹${CURRENT_BILL.consultation.toFixed(2)}`;
   if (el("sumMedicines")) el("sumMedicines").textContent = `₹${medicineTotal.toFixed(2)}`;
   if (el("sumOther")) el("sumOther").textContent = `₹${(CURRENT_BILL.lab + CURRENT_BILL.service).toFixed(2)}`;
+  if (el("sumTaxLabel")) el("sumTaxLabel").textContent = `GST (${CURRENT_BILL.taxRate}%):`;
   if (el("sumTax")) el("sumTax").textContent = `₹${tax.toFixed(2)}`;
   if (el("sumGrandTotal")) el("sumGrandTotal").textContent = `₹${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 }
@@ -1276,7 +1555,7 @@ function renderBillItems() {
   if (!tbody) return;
   tbody.innerHTML = CURRENT_BILL.medicines.map((m, i) => `
     <tr>
-      <td>${m.name}</td>
+      <td>${escapeHtml(m.name)}</td>
       <td>${m.quantity}</td>
       <td>₹${m.price}</td>
       <td>₹${m.quantity * m.price}</td>
@@ -1286,14 +1565,14 @@ function renderBillItems() {
     </tr>
   `).join("");
   if (CURRENT_BILL.medicines.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:2rem italic">No medicines added</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:2rem;font-style:italic">No medicines added</td></tr>';
   }
   updateBillSummary();
 }
 
 function addBillItem() {
   const med = document.getElementById("billMedSelect").value;
-  const qty = parseInt(document.getElementById("billMedQty").value) || 1;
+  const qty = parseInt(document.getElementById("billMedQty").value, 10) || 1;
   if (!med) return;
   const price = MEDICINE_PRICES[med] || 0;
   CURRENT_BILL.medicines.push({ name: med, quantity: qty, price: price });
@@ -1305,12 +1584,20 @@ function removeBillItem(index) {
   renderBillItems();
 }
 
-// Helper to sync new medicines into inventory and update dropdowns
+// Helper to sync new medicines into inventory and update dropdowns + backend
 function syncMedicineInventory(medName, price = 150) {
   if (!medName || typeof medName !== 'string') return;
   const cleanName = medName.trim();
-  if (cleanName && cleanName.length > 2 && !MEDICINE_PRICES[cleanName]) {
+  if (cleanName && cleanName.length > 2 && MEDICINE_PRICES[cleanName] === undefined) {
     MEDICINE_PRICES[cleanName] = price;
+    const token = localStorage.getItem("token");
+    if (token) {
+      fetch(`${API_URL}/medicines`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ name: cleanName, price_per_unit: price, stock_quantity: 10 })
+      }).catch(() => {});
+    }
   }
   populateMedicineDropdowns();
 }
@@ -1320,7 +1607,7 @@ function populateMedicineDropdowns() {
   medSelects.forEach(select => {
     const curVal = select.value;
     select.innerHTML = '<option value="">Select Medicine</option>';
-    Object.keys(MEDICINE_PRICES).forEach(med => {
+    Object.keys(MEDICINE_PRICES).sort().forEach(med => {
       const opt = document.createElement("option");
       opt.value = med;
       opt.textContent = `${med} (₹${MEDICINE_PRICES[med]})`;
@@ -1328,6 +1615,13 @@ function populateMedicineDropdowns() {
     });
     if (curVal) select.value = curVal;
   });
+
+  const medDatalist = document.getElementById("medicineDatalist");
+  if (medDatalist) {
+    medDatalist.innerHTML = Object.keys(MEDICINE_PRICES).sort().map(m =>
+      `<option value="${escapeHtml(m)}">₹${MEDICINE_PRICES[m]}</option>`
+    ).join("");
+  }
 }
 
 function populatePatientDatalist() {
@@ -1440,19 +1734,6 @@ function initBillingPage() {
     CURRENT_BILL.consultation = defaultFee;
   }
 
-  // Auto-load patient from URL if present
-  const urlParams = new URLSearchParams(window.location.search);
-  const patientIdFromUrl = urlParams.get("id");
-  if (patientIdFromUrl) {
-    const input = document.getElementById("billPatientID");
-    if (input) {
-      input.value = patientIdFromUrl;
-      setTimeout(() => {
-        selectPatientForBilling(patientIdFromUrl);
-      }, 100);
-    }
-  }
-
   document.getElementById("addBillItemBtn")?.addEventListener("click", addBillItem);
 
   const billPatientInput = document.getElementById("billPatientID");
@@ -1482,7 +1763,75 @@ function initBillingPage() {
   });
 
   renderBillItems();
+  renderRecentBills();
 }
+
+async function renderRecentBills() {
+  const tbody = document.getElementById("recentBillsBody");
+  if (!tbody) return;
+  const bills = await getBackendBilling();
+  if (bills.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:1.5rem;">No invoices generated yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = bills.slice(0, 25).map(b => {
+    const dt = b.date ? new Date(b.date).toLocaleDateString('en-IN') : '—';
+    const statusLower = (b.status || 'Paid').toLowerCase();
+    const badgeClass = statusLower === 'paid' ? 'confirmed' : statusLower === 'cancelled' ? 'cancelled' : 'pending';
+    const bId = escapeHtml(b.id);
+    return `<tr>
+      <td><strong>${escapeHtml(b.bill_number || b.id.slice(0, 8))}</strong></td>
+      <td>${escapeHtml(dt)}</td>
+      <td>${escapeHtml(b.patient_name || 'Patient')}</td>
+      <td>${escapeHtml(b.payment_mode || 'Cash')}</td>
+      <td><strong>₹${Number(b.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong></td>
+      <td><span class="badge badge-${badgeClass}">${escapeHtml(b.status || 'Paid')}</span></td>
+      <td>
+        ${statusLower === 'pending' ? `<button class="tbl-action" title="Mark Paid" onclick="markBillPaid('${bId}')" style="color:#16a34a"><i class="fa-solid fa-circle-check"></i></button>` : ''}
+        <button class="tbl-action" title="Print Receipt" onclick="reprintStoredBill('${bId}')"><i class="fa-solid fa-print"></i></button>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+window.markBillPaid = async function(billId) {
+  try {
+    const token = localStorage.getItem("token");
+    const res = await fetch(`${API_URL}/billing/${billId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ status: 'Paid' })
+    });
+    if (!res.ok) throw new Error('Failed');
+    showToast('Invoice marked as Paid.');
+    renderRecentBills();
+  } catch {
+    showToast('Could not update invoice status.', 'error');
+  }
+};
+
+window.reprintStoredBill = async function(billId) {
+  const bills = await getBackendBilling();
+  const b = bills.find(x => x.id === billId);
+  if (!b) return;
+  applyClinicDetailsToInvoice();
+  document.getElementById("printDate").textContent = b.date ? new Date(b.date).toLocaleDateString() : new Date().toLocaleDateString();
+  document.getElementById("printBillNo").textContent = b.bill_number || b.id;
+  document.getElementById("printPatientName").textContent = b.patient_name || 'Patient';
+  document.getElementById("printPatientID").textContent = b.patient_code || b.patient_id;
+  document.getElementById("printSubtotal").textContent = "₹" + Number(b.subtotal_amount || b.total_amount || 0).toFixed(2);
+  document.getElementById("printDiscount").textContent = "- ₹" + Number(b.discount_amount || 0).toFixed(2);
+  document.getElementById("printTax").textContent = "₹" + Number(b.tax_amount || 0).toFixed(2);
+  document.getElementById("printTotal").textContent = "₹" + Number(b.total_amount || 0).toFixed(2);
+  const printBody = document.getElementById("printTableBody");
+  const items = Array.isArray(b.items_json) ? b.items_json : [];
+  printBody.innerHTML = items.length > 0
+    ? items.map(it => `<tr><td style="padding:10px; border:1px solid #eee">${escapeHtml(it.description || it.name || 'Item')}</td><td style="padding:10px; border:1px solid #eee; text-align:center">${it.quantity || 1}</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${Number(it.total_price ?? it.unit_price ?? 0).toFixed(2)}</td></tr>`).join("")
+    : `<tr><td style="padding:10px; border:1px solid #eee">Clinic Services</td><td style="padding:10px; border:1px solid #eee; text-align:center">1</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${Number(b.total_amount || 0).toFixed(2)}</td></tr>`;
+  document.body.classList.add("printing-invoice");
+  window.print();
+  document.body.classList.remove("printing-invoice");
+};
 
 // ── REPORTS DATA ─────────────────────────────────────────────
 const REPORT_DATA = [];
@@ -1494,55 +1843,57 @@ function renderReportTable() {
     tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 24px; color: var(--muted); font-size: 14px;"><i class="fa-solid fa-folder-open" style="font-size: 20px; display: block; margin-bottom: 8px;"></i>No revenue records found yet.</td></tr>`;
     return;
   }
-  tbody.innerHTML = REPORT_DATA.map(r => `
+  const currentYear = new Date().getFullYear();
+  tbody.innerHTML = REPORT_DATA.map((r, idx) => {
+    let growthText = "—";
+    let growthCls = "confirmed";
+    if (idx > 0 && REPORT_DATA[idx - 1].revenue > 0) {
+      const pct = Math.round(((r.revenue - REPORT_DATA[idx - 1].revenue) / REPORT_DATA[idx - 1].revenue) * 100);
+      growthText = `${pct >= 0 ? '+' : ''}${pct}%`;
+      if (pct < 0) growthCls = "cancelled";
+    }
+    return `
     <tr>
-      <td><strong>${r.month} 2026</strong></td>
+      <td><strong>${escapeHtml(r.month)} ${currentYear}</strong></td>
       <td style="color:var(--accent); font-weight:bold">₹${r.revenue.toLocaleString('en-IN')}</td>
       <td>${r.patients}</td>
       <td>${r.appts}</td>
-      <td><span class="badge badge-confirmed">+0%</span></td>
-    </tr>
-  `).join("");
+      <td><span class="badge badge-${growthCls}">${growthText}</span></td>
+    </tr>`;
+  }).join("");
 }
 
 async function initReportsPage() {
   const container = document.getElementById("reports-page-container");
   if (!container) return;
 
+  const currentYear = new Date().getFullYear();
+  const trendsTitle = document.getElementById("revenueTrendsTitle");
+  if (trendsTitle) trendsTitle.textContent = `Revenue Trends (${currentYear})`;
+
   try {
-    // 1. Fetch backend analytics data in parallel
     const [patients, appointments, bills] = await Promise.all([
       getBackendPatients(),
       getBackendAppointments(),
       getBackendBilling()
     ]);
 
-    // 2. Populate Summary Stat Cards
-    // 2.a. Total Patients
     const totalPatients = patients.length;
     const patEl = document.getElementById("reportTotalPatients");
     if (patEl) patEl.textContent = totalPatients;
 
-    // 2.b. Total Appointments
     const totalApts = appointments.length;
     const aptEl = document.getElementById("reportTotalApts");
     if (aptEl) aptEl.textContent = totalApts;
 
-    // 2.c. Cancellations
-    const cancellations = appointments.filter(a => a.status === "cancelled" || a.status === "Cancelled").length;
+    const cancellations = appointments.filter(a => (a.status || "").toLowerCase() === "cancelled").length;
     const cancelEl = document.getElementById("reportCancellations");
     if (cancelEl) cancelEl.textContent = cancellations;
 
-    // 2.d. Total Revenue (Combined from Billing Records & Patient Visits)
-    const billedRevenue = bills.reduce((sum, b) => sum + (parseFloat(b.total_amount) || parseFloat(b.subtotal_amount) || 0), 0);
-    const consultFee = parseFloat(localStorage.getItem("consultation-fee")) || 500;
-    const patientVisitRevenue = patients.length * consultFee;
-    const totalRevenue = Math.max(billedRevenue, patientVisitRevenue);
-    
+    const totalRevenue = bills.reduce((sum, b) => sum + (parseFloat(b.total_amount) || parseFloat(b.subtotal_amount) || 0), 0);
     const revEl = document.getElementById("reportTotalRevenue");
     if (revEl) revEl.textContent = "₹" + Math.round(totalRevenue).toLocaleString("en-IN");
 
-    // 3. Populate Patient Demographics variables & render donut chart
     let newCount = 0, repeatCount = 0, chronicCount = 0;
     patients.forEach(p => {
       if (p.tag === "new" || p.tag === "New") newCount++;
@@ -1550,64 +1901,50 @@ async function initReportsPage() {
       else chronicCount++;
     });
 
-    PATIENT_DATA.total = totalPatients || 1; // avoid divide by zero
+    PATIENT_DATA.total = totalPatients || 1;
     PATIENT_DATA.new = newCount;
     PATIENT_DATA.repeat = repeatCount;
     PATIENT_DATA.old = chronicCount;
-
-    // Trigger donut chart drawing
     renderDonutChart();
 
-    // 4. Group Billing and Appointments by Month for 2026 Monthly Breakdown
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const monthFullNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    
+
     const monthlyStats = {};
     monthFullNames.forEach(m => {
       monthlyStats[m] = { revenue: 0, patients: new Set(), appts: 0 };
     });
 
-    // Process bills
     bills.forEach(b => {
       if (b.date) {
         let d = new Date(b.date);
-        if (isNaN(d.getTime())) {
-          d = new Date(b.date.replace(" ", "T"));
-        }
+        if (isNaN(d.getTime())) d = new Date(b.date.replace(" ", "T"));
         if (!isNaN(d.getTime())) {
           const mName = monthFullNames[d.getMonth()];
           monthlyStats[mName].revenue += parseFloat(b.total_amount) || 0;
-          if (b.patient_id) {
-            monthlyStats[mName].patients.add(b.patient_id);
-          }
+          if (b.patient_id) monthlyStats[mName].patients.add(b.patient_id);
         }
       }
     });
 
-    // Process appointments
     appointments.forEach(a => {
       if (a.date) {
         let d = new Date(a.date);
-        if (isNaN(d.getTime())) {
-          d = new Date(a.date.replace(" ", "T"));
-        }
+        if (isNaN(d.getTime())) d = new Date(a.date.replace(" ", "T"));
         if (!isNaN(d.getTime())) {
           const mName = monthFullNames[d.getMonth()];
           monthlyStats[mName].appts++;
-          if (a.patient_id) {
-            monthlyStats[mName].patients.add(a.patient_id);
-          }
+          if (a.patient_id) monthlyStats[mName].patients.add(a.patient_id);
         }
       }
     });
 
-    // Clear and build REPORT_DATA array
     REPORT_DATA.length = 0;
     monthFullNames.forEach(mName => {
       const stats = monthlyStats[mName];
       if (stats.revenue > 0 || stats.appts > 0 || stats.patients.size > 0) {
         REPORT_DATA.push({
-          month: mName.substring(0, 3), // e.g. "May", "Jun"
+          month: mName.substring(0, 3),
           revenue: Math.round(stats.revenue),
           patients: stats.patients.size,
           appts: stats.appts,
@@ -1615,34 +1952,19 @@ async function initReportsPage() {
       }
     });
 
-    // Fallback seed month if database is empty
-    if (REPORT_DATA.length === 0) {
-      REPORT_DATA.push({
-        month: "May",
-        revenue: Math.round(totalRevenue),
-        patients: totalPatients,
-        appts: totalApts
-      });
-    }
-
-    // Call renderReportTable to populate the breakdown table
     renderReportTable();
 
-    // 5. Update Monthly Revenue Trends chart values
-    CHART_DATA.monthly.labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"];
-    CHART_DATA.monthly.values = CHART_DATA.monthly.labels.map(lbl => {
-      const fullIdx = monthNames.indexOf(lbl);
-      const mName = monthFullNames[fullIdx];
-      return Math.round(monthlyStats[mName]?.revenue || 0);
-    });
-
-    // Fallback seed chart values if all monthly revenue is zero
-    const sumMonthlyValues = CHART_DATA.monthly.values.reduce((s, v) => s + v, 0);
-    if (sumMonthlyValues === 0) {
-      CHART_DATA.monthly.values = [0, 0, 0, 0, Math.round(totalRevenue) || 0, 0, 0];
+    // Build last 7 months dynamically
+    const today = new Date();
+    const chartLabels = [];
+    const chartValues = [];
+    for (let i = 6; i >= 0; i--) {
+      const mDate = new Date(today.getFullYear(), today.getMonth() - i, 1);
+      chartLabels.push(monthNames[mDate.getMonth()]);
+      chartValues.push(Math.round(monthlyStats[monthFullNames[mDate.getMonth()]]?.revenue || 0));
     }
-
-    // Render monthly revenue trends chart
+    CHART_DATA.monthly.labels = chartLabels;
+    CHART_DATA.monthly.values = chartValues;
     renderChart("monthly");
 
   } catch (error) {
@@ -1650,7 +1972,6 @@ async function initReportsPage() {
     showToast("Error loading analytics data from backend.", "error");
   }
 
-  // Handle Dynamic PDF downloads
   const downloadBtn = document.getElementById("downloadRevenuePdfBtn");
   if (downloadBtn) {
     downloadBtn.addEventListener("click", () => {
@@ -1660,13 +1981,15 @@ async function initReportsPage() {
         return;
       }
 
+      const clinicTitle = escapeHtml(localStorage.getItem("clinic-name") || CLINIC_SETTINGS.clinic_name || "Jireh Homeopathy");
+      const docTitle = escapeHtml(localStorage.getItem("doctor-name") || CLINIC_SETTINGS.primary_doctor || "Dr. Priya S.");
       const totalRev = REPORT_DATA.reduce((s, r) => s + r.revenue, 0);
       const totalAptsCount = REPORT_DATA.reduce((s, r) => s + r.appts, 0);
-      
+
       printWindow.document.write(`
         <html>
           <head>
-            <title>Jireh Homeopathy - Revenue Report 2026</title>
+            <title>${clinicTitle} - Revenue Report ${currentYear}</title>
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
             <style>
               body { font-family: 'Inter', sans-serif; padding: 40px; color: #1e293b; background: white; }
@@ -1688,20 +2011,20 @@ async function initReportsPage() {
           <body>
             <div class="header">
               <div class="clinic-info">
-                <h1>Jireh Homeopathy Clinic</h1>
-                <p>Super Speciality Homeopathy Care & Management</p>
+                <h1>${clinicTitle}</h1>
+                <p>Clinic Performance & Revenue Report</p>
               </div>
               <div style="text-align: right">
-                <p style="font-weight: 600; margin: 0">Dr. Priya S. (Admin)</p>
+                <p style="font-weight: 600; margin: 0">${docTitle}</p>
                 <p style="color: #64748b; margin: 4px 0 0 0; font-size: 12px;">Generated: ${new Date().toLocaleDateString()}</p>
               </div>
             </div>
             
-            <div class="report-title">Annual Revenue & Performance Report (2026)</div>
+            <div class="report-title">Annual Revenue & Performance Report (${currentYear})</div>
             
             <div class="stats-summary">
               <div class="stat-box">
-                <div class="lbl">TOTAL REVENUE (2026)</div>
+                <div class="lbl">TOTAL REVENUE (${currentYear})</div>
                 <div class="val">₹${totalRev.toLocaleString('en-IN')}</div>
               </div>
               <div class="stat-box">
@@ -1714,7 +2037,7 @@ async function initReportsPage() {
               </div>
             </div>
 
-            <h3>Monthly Revenue breakdown</h3>
+            <h3>Monthly Revenue Breakdown</h3>
             <table>
               <thead>
                 <tr>
@@ -1722,26 +2045,24 @@ async function initReportsPage() {
                   <th>Revenue</th>
                   <th>Patients</th>
                   <th>Appointments</th>
-                  <th>Growth</th>
                 </tr>
               </thead>
               <tbody>
                 ${REPORT_DATA.length === 0 
-                  ? '<tr><td colspan="5" style="text-align: center; padding: 16px; color: #64748b; font-size: 14px;">No revenue records found yet.</td></tr>'
+                  ? '<tr><td colspan="4" style="text-align: center; padding: 16px; color: #64748b; font-size: 14px;">No revenue records found yet.</td></tr>'
                   : REPORT_DATA.map(r => `
                     <tr>
-                      <td><strong>${r.month} 2026</strong></td>
+                      <td><strong>${escapeHtml(r.month)} ${currentYear}</strong></td>
                       <td style="color:#2563eb; font-weight:700">₹${r.revenue.toLocaleString('en-IN')}</td>
                       <td>${r.patients}</td>
                       <td>${r.appts}</td>
-                      <td style="color:#16a34a; font-weight:600">+0%</td>
                     </tr>
                   `).join("")}
               </tbody>
             </table>
 
             <div class="footer">
-              This is a computer-generated performance report from the Jireh Homeopathy CRM system.
+              Generated by ${clinicTitle} CRM System.
             </div>
             
             <script>
@@ -2192,6 +2513,65 @@ function initAvailableDoctors() {
   }
 }
 
+async function loadClinicSettings() {
+  try {
+    const res = await fetch(`${API_URL}/settings`);
+    if (res.ok) {
+      const s = await res.json();
+      CLINIC_SETTINGS = { ...CLINIC_SETTINGS, ...s };
+      if (s.clinic_name) {
+        localStorage.setItem("clinic-name", s.clinic_name);
+        localStorage.setItem("clinicName", s.clinic_name);
+        applyClinicName(s.clinic_name);
+      }
+      if (Array.isArray(s.doctors) && s.doctors.length > 0) {
+        AVAILABLE_DOCTORS = s.doctors;
+        localStorage.setItem("available-doctors", JSON.stringify(AVAILABLE_DOCTORS));
+        applyAvailableDoctorsToDropdowns();
+      }
+      if (s.tax_rate !== undefined) {
+        CURRENT_BILL.taxRate = Number(s.tax_rate) || 0;
+        if (document.getElementById("billItemsBody")) updateBillSummary();
+      }
+    }
+  } catch (_) {}
+}
+
+async function loadBackendMedicines() {
+  const token = localStorage.getItem("token");
+  if (!token) return;
+  try {
+    const res = await fetch(`${API_URL}/medicines`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (handleUnauthorized(res)) return;
+    if (res.ok) {
+      const list = await res.json();
+      MEDICINES_LIST = list;
+      if (Array.isArray(list) && list.length > 0) {
+        list.forEach(m => {
+          if (m.name) MEDICINE_PRICES[m.name] = Number(m.price_per_unit) || 0;
+        });
+        populateMedicineDropdowns();
+      }
+    }
+  } catch (err) {
+    console.warn("Could not load medicines catalog:", err);
+  }
+}
+
+function applyClinicDetailsToInvoice() {
+  const addrEl = document.getElementById("printClinicAddress");
+  const phoneEl = document.getElementById("printClinicPhone");
+  const taxLbl = document.getElementById("printTaxLabel");
+  const footerEl = document.getElementById("printFooterText");
+  const cName = CLINIC_SETTINGS.clinic_name || localStorage.getItem("clinic-name") || "Jireh Homeopathy";
+  if (addrEl && CLINIC_SETTINGS.clinic_address) addrEl.textContent = CLINIC_SETTINGS.clinic_address;
+  if (phoneEl && CLINIC_SETTINGS.clinic_phone) phoneEl.textContent = "Tel: " + CLINIC_SETTINGS.clinic_phone;
+  if (taxLbl) taxLbl.textContent = `GST (${CURRENT_BILL.taxRate}%):`;
+  if (footerEl) footerEl.textContent = `Thank you for choosing ${cName}. Get well soon!`;
+}
+
 function initSettingsPage() {
   const settingsContainer = document.getElementById("settings-page-container");
   if (!settingsContainer) return;
@@ -2203,31 +2583,210 @@ function initSettingsPage() {
     themeToggle.addEventListener("change", (e) => setTheme(e.target.value));
   }
 
-  // Load current clinic name into input
-  const clinicInput = document.getElementById("setClinicName");
-  if (clinicInput) {
-    clinicInput.value = localStorage.getItem("clinic-name") || "Jireh Homeopathy";
-  }
+  const populateSettingsInputs = () => {
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined) el.value = val; };
+    setVal("setClinicName", CLINIC_SETTINGS.clinic_name || localStorage.getItem("clinic-name") || "Jireh Homeopathy");
+    setVal("setDoctorName", CLINIC_SETTINGS.primary_doctor || localStorage.getItem("doctor-name") || "Dr. Priya S.");
+    setVal("setClinicEmail", CLINIC_SETTINGS.clinic_email || "");
+    setVal("setClinicPhone", CLINIC_SETTINGS.clinic_phone || "");
+    setVal("setClinicAddress", CLINIC_SETTINGS.clinic_address || "");
+    setVal("setTaxRate", CLINIC_SETTINGS.tax_rate ?? 0);
+    const emailNotif = document.getElementById("setEmailNotif");
+    if (emailNotif) emailNotif.checked = CLINIC_SETTINGS.email_notifications !== false;
+    const autoBackup = document.getElementById("setAutoBackup");
+    if (autoBackup) autoBackup.checked = CLINIC_SETTINGS.auto_backup !== false;
+  };
+  populateSettingsInputs();
 
-  // Load current doctor name into input
-  const doctorInput = document.getElementById("setDoctorName");
-  if (doctorInput) {
-    doctorInput.value = localStorage.getItem("doctor-name") || "Dr. Priya S.";
-  }
+  document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+    const newName = document.getElementById("setClinicName")?.value.trim() || "Jireh Homeopathy";
+    const newDoc = document.getElementById("setDoctorName")?.value.trim() || "Dr. Priya S.";
+    const newEmail = document.getElementById("setClinicEmail")?.value.trim() || "";
+    const newPhone = document.getElementById("setClinicPhone")?.value.trim() || "";
+    const newAddress = document.getElementById("setClinicAddress")?.value.trim() || "";
+    const newTaxRate = parseFloat(document.getElementById("setTaxRate")?.value || "0") || 0;
+    const emailNotif = document.getElementById("setEmailNotif")?.checked ?? true;
+    const autoBackup = document.getElementById("setAutoBackup")?.checked ?? true;
 
-  document.getElementById("saveSettingsBtn")?.addEventListener("click", () => {
-    const newName = document.getElementById("setClinicName").value.trim();
-    const newDoc = document.getElementById("setDoctorName").value.trim();
-    
-    if (newName) {
-      setClinicName(newName);
+    setClinicName(newName);
+    setDoctorName(newDoc, localStorage.getItem("admin-role") || "Administrator");
+
+    const payload = {
+      clinic_name: newName,
+      primary_doctor: newDoc,
+      clinic_email: newEmail,
+      clinic_phone: newPhone,
+      clinic_address: newAddress,
+      tax_rate: newTaxRate,
+      email_notifications: emailNotif,
+      auto_backup: autoBackup,
+      doctors: AVAILABLE_DOCTORS
+    };
+
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_URL}/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error("Failed to save settings");
+      const data = await res.json();
+      CLINIC_SETTINGS = { ...CLINIC_SETTINGS, ...(data.settings || payload) };
+      CURRENT_BILL.taxRate = Number(CLINIC_SETTINGS.tax_rate) || 0;
+      showToast("Settings saved to server successfully!");
+    } catch (err) {
+      showToast("Saved locally, but could not sync settings to server.", "error");
     }
-    if (newDoc) {
-      setDoctorName(newDoc);
-    }
-    
-    showToast("Settings updated successfully!");
   });
+
+  // Medicines Catalog Manager on Settings page
+  const renderCatalogList = () => {
+    const listEl = document.getElementById("medCatalogList");
+    if (!listEl) return;
+    if (!MEDICINES_LIST || MEDICINES_LIST.length === 0) {
+      listEl.innerHTML = `<span style="color:var(--muted);font-size:13px;">No medicines in catalog yet.</span>`;
+      return;
+    }
+    listEl.innerHTML = MEDICINES_LIST.map(m => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);gap:10px;">
+        <div>
+          <strong>${escapeHtml(m.name)}</strong>
+          ${m.potency ? `<span class="badge" style="margin-left:6px;font-size:11px;">${escapeHtml(m.potency)}</span>` : ''}
+          <span style="color:var(--muted);font-size:12px;margin-left:8px;">Stock: ${m.stock_quantity ?? 0}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <strong style="color:var(--accent);">₹${Number(m.price_per_unit || 0).toFixed(0)}</strong>
+          <button type="button" class="tbl-action" title="Delete" onclick="deleteCatalogMedicine('${escapeHtml(m.id)}')" style="color:#ef4444"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+    `).join("");
+  };
+
+  window.deleteCatalogMedicine = async function(medId) {
+    if (!confirm("Remove this medicine from catalog?")) return;
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_URL}/medicines/${medId}`, {
+        method: "DELETE",
+        headers: token ? { "Authorization": `Bearer ${token}` } : {}
+      });
+      if (!res.ok) throw new Error("Failed");
+      await loadBackendMedicines();
+      renderCatalogList();
+      showToast("Medicine removed.");
+    } catch {
+      showToast("Could not remove medicine.", "error");
+    }
+  };
+
+  document.getElementById("addCatalogMedBtn")?.addEventListener("click", async () => {
+    const name = document.getElementById("newMedName")?.value.trim();
+    const potency = document.getElementById("newMedPotency")?.value.trim();
+    const price = parseFloat(document.getElementById("newMedPrice")?.value || "150") || 150;
+    const stock = parseInt(document.getElementById("newMedStock")?.value || "20", 10) || 0;
+    if (!name) { showToast("Enter a medicine name.", "error"); return; }
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_URL}/medicines`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ name, potency, price_per_unit: price, stock_quantity: stock })
+      });
+      if (!res.ok) throw new Error("Failed");
+      document.getElementById("newMedName").value = "";
+      document.getElementById("newMedPotency").value = "";
+      document.getElementById("newMedPrice").value = "";
+      await loadBackendMedicines();
+      renderCatalogList();
+      showToast(`Saved ${name} (₹${price}).`);
+    } catch {
+      showToast("Could not save medicine.", "error");
+    }
+  });
+
+  setTimeout(renderCatalogList, 400);
+
+  // Staff Accounts Manager (Admin Only)
+  const staffCard = document.getElementById("staffAccountsCard");
+  const userRole = (localStorage.getItem("user_role") || "admin").toLowerCase();
+  if (staffCard && userRole === "admin") {
+    staffCard.style.display = "block";
+
+    const loadStaffUsers = async () => {
+      const listEl = document.getElementById("staffUsersList");
+      if (!listEl) return;
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${API_URL}/users`, { headers: { "Authorization": `Bearer ${token}` } });
+        if (!res.ok) return;
+        const users = await res.json();
+        listEl.innerHTML = users.map(u => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>${escapeHtml(u.full_name || u.username)}</strong>
+              <span style="color:var(--muted);font-size:12px;margin-left:6px;">@${escapeHtml(u.username)}</span>
+              <span class="badge" style="margin-left:6px;text-transform:capitalize;">${escapeHtml(u.role)}</span>
+            </div>
+            <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:12px;border:1px solid var(--border);" onclick="toggleStaffActive('${escapeHtml(u.id)}', ${!u.is_active})">
+              ${u.is_active ? '<span style="color:#16a34a">Active</span> (Disable)' : '<span style="color:#ef4444">Inactive</span> (Enable)'}
+            </button>
+          </div>
+        `).join("");
+      } catch (_) {}
+    };
+
+    window.toggleStaffActive = async function(userId, nextState) {
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${API_URL}/users/${userId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+          body: JSON.stringify({ is_active: nextState })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Failed");
+        showToast("Account status updated.");
+        loadStaffUsers();
+      } catch (err) {
+        showToast(err.message || "Could not update user.", "error");
+      }
+    };
+
+    document.getElementById("createStaffUserBtn")?.addEventListener("click", async () => {
+      const full_name = document.getElementById("newUserFullName")?.value.trim();
+      const username = document.getElementById("newUserUsername")?.value.trim();
+      const email = document.getElementById("newUserEmail")?.value.trim();
+      const role = document.getElementById("newUserRole")?.value;
+      const password = document.getElementById("newUserPassword")?.value;
+
+      if (!username || !password || password.length < 6) {
+        showToast("Username and password (min 6 chars) are required.", "error");
+        return;
+      }
+
+      try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${API_URL}/users`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+          body: JSON.stringify({ full_name, username, email, role, password })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Failed to create user");
+        ["newUserFullName", "newUserUsername", "newUserEmail", "newUserPassword"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.value = "";
+        });
+        showToast(`Created account @${username}`);
+        loadStaffUsers();
+      } catch (err) {
+        showToast(err.message || "Could not create user.", "error");
+      }
+    });
+
+    loadStaffUsers();
+  }
 }
 
 async function saveBillToServer() {
@@ -2242,31 +2801,52 @@ async function saveBillToServer() {
   const medicineTotal = CURRENT_BILL.medicines.reduce((sum, item) => sum + (item.quantity * item.price), 0);
   const subtotal = CURRENT_BILL.consultation + medicineTotal + CURRENT_BILL.lab + CURRENT_BILL.service;
   const discountAmount = (subtotal * CURRENT_BILL.discount) / 100;
-  const taxable = subtotal - discountAmount;
-  const total = taxable + (taxable * 0.18);
-  const billId = "BL-" + Math.floor(1000 + Math.random() * 9000);
+  const taxable = Math.max(0, subtotal - discountAmount);
+  const taxAmount = (taxable * CURRENT_BILL.taxRate) / 100;
+  const total = taxable + taxAmount;
+  const paymentMode = document.getElementById("billPaymentMethod")?.value || "Cash";
+
+  // Build complete itemized list for bill_items
+  const allItems = [];
+  if (CURRENT_BILL.consultation > 0) {
+    allItems.push({ name: "Consultation Fee", quantity: 1, price: CURRENT_BILL.consultation });
+  }
+  if (CURRENT_BILL.lab > 0) {
+    allItems.push({ name: "Lab / Test Charges", quantity: 1, price: CURRENT_BILL.lab });
+  }
+  if (CURRENT_BILL.service > 0) {
+    allItems.push({ name: "Service Charges", quantity: 1, price: CURRENT_BILL.service });
+  }
+  CURRENT_BILL.medicines.forEach(m => {
+    allItems.push({ name: m.name, quantity: m.quantity, price: m.price });
+  });
 
   try {
     const token = localStorage.getItem("token");
     const response = await fetch(`${API_URL}/billing`, {
       method: "POST",
-      headers: { 
-        "Content-Type": "application/json", 
-        "Authorization": `Bearer ${token}` 
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`
       },
       body: JSON.stringify({
-        id: billId,
         patient_id: CURRENT_BILL.patient.id || patientId,
+        subtotal_amount: subtotal,
+        discount_amount: discountAmount,
+        tax_amount: taxAmount,
         total_amount: total,
-        items_json: CURRENT_BILL.medicines
+        payment_mode: paymentMode,
+        status: "Paid",
+        items_json: allItems
       })
     });
 
+    const data = await response.json().catch(() => ({}));
     if (response.ok) {
-      return billId;
+      renderRecentBills();
+      return data.bill_number || data.bill_id || "INV-NEW";
     } else {
-      const err = await response.json();
-      showToast(err.error || "Could not save bill to database.", "error");
+      showToast(data.error || "Could not save bill to database.", "error");
       return null;
     }
   } catch (err) {
@@ -2277,47 +2857,45 @@ async function saveBillToServer() {
 }
 
 async function saveBillOnly() {
-  const billId = await saveBillToServer();
-  if (billId) {
-    showToast(`Bill ${billId} saved successfully!`);
+  const billNo = await saveBillToServer();
+  if (billNo) {
+    showToast(`Invoice ${billNo} saved successfully!`);
     resetBillingForm();
   }
 }
 
 async function printInvoice() {
   const patientName = document.getElementById("billPatientName").textContent;
-  const patientId = document.getElementById("billPatientID")?.value || "N/A";
+  const patientDisplayId = CURRENT_BILL.patient?.patient_code || CURRENT_BILL.patient?.id || document.getElementById("billPatientID")?.value || "N/A";
 
-  if (patientName === "No Patient Selected") {
+  if (patientName === "No Patient Selected" || !CURRENT_BILL.patient) {
     showToast("Please select a patient first!", "error");
     return;
   }
 
-  const billId = await saveBillToServer();
-  if (!billId) {
-    showToast("Could not save bill to database, but printing anyway.", "warning");
-  }
+  const billNo = await saveBillToServer();
+  if (!billNo) return;
 
-  const targetBillId = billId || ("BL-" + Math.floor(1000 + Math.random() * 9000));
+  applyClinicDetailsToInvoice();
 
   // Populate print template
   document.getElementById("printDate").textContent = new Date().toLocaleDateString();
-  document.getElementById("printBillNo").textContent = targetBillId;
+  document.getElementById("printBillNo").textContent = billNo;
   document.getElementById("printPatientName").textContent = patientName;
-  document.getElementById("printPatientID").textContent = patientId;
-  
+  document.getElementById("printPatientID").textContent = patientDisplayId;
+
   const printSubtotal = Array.from(document.querySelectorAll("#billItemsBody tr")).reduce((acc, tr) => {
     const totalCell = tr.children[3];
     return acc + (totalCell ? parseFloat(totalCell.textContent.replace("₹", "")) : 0);
-  }, 0) + 
-    parseFloat(document.getElementById("billConsultation").value || 0) + 
-    parseFloat(document.getElementById("billLab").value || 0) + 
+  }, 0) +
+    parseFloat(document.getElementById("billConsultation").value || 0) +
+    parseFloat(document.getElementById("billLab").value || 0) +
     parseFloat(document.getElementById("billService").value || 0);
 
   const discountVal = parseFloat(document.getElementById("billDiscount").value || 0);
   const discountAmt = printSubtotal * (discountVal / 100);
-  const tax = (printSubtotal - discountAmt) * 0.18;
-  const grandTotal = printSubtotal - discountAmt + tax;
+  const tax = (Math.max(0, printSubtotal - discountAmt) * CURRENT_BILL.taxRate) / 100;
+  const grandTotal = Math.max(0, printSubtotal - discountAmt) + tax;
 
   document.getElementById("printSubtotal").textContent = "₹" + printSubtotal.toFixed(2);
   document.getElementById("printDiscount").textContent = "- ₹" + discountAmt.toFixed(2) + " (" + discountVal + "%)";
@@ -2330,28 +2908,28 @@ async function printInvoice() {
     <tr>
       <td style="padding:10px; border:1px solid #eee">Consultation Fee</td>
       <td style="padding:10px; border:1px solid #eee; text-align:center">1</td>
-      <td style="padding:10px; border:1px solid #eee; text-align:right">₹${document.getElementById("billConsultation").value}</td>
+      <td style="padding:10px; border:1px solid #eee; text-align:right">₹${escapeHtml(document.getElementById("billConsultation").value || 0)}</td>
     </tr>
   `;
-  
-  if (document.getElementById("billLab").value > 0) {
-    printBody.innerHTML += `<tr><td style="padding:10px; border:1px solid #eee">Lab / Test Charges</td><td style="padding:10px; border:1px solid #eee; text-align:center">1</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${document.getElementById("billLab").value}</td></tr>`;
+
+  if (parseFloat(document.getElementById("billLab").value) > 0) {
+    printBody.innerHTML += `<tr><td style="padding:10px; border:1px solid #eee">Lab / Test Charges</td><td style="padding:10px; border:1px solid #eee; text-align:center">1</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${escapeHtml(document.getElementById("billLab").value)}</td></tr>`;
   }
-  if (document.getElementById("billService").value > 0) {
-    printBody.innerHTML += `<tr><td style="padding:10px; border:1px solid #eee">Service Charges</td><td style="padding:10px; border:1px solid #eee; text-align:center">1</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${document.getElementById("billService").value}</td></tr>`;
+  if (parseFloat(document.getElementById("billService").value) > 0) {
+    printBody.innerHTML += `<tr><td style="padding:10px; border:1px solid #eee">Service Charges</td><td style="padding:10px; border:1px solid #eee; text-align:center">1</td><td style="padding:10px; border:1px solid #eee; text-align:right">₹${escapeHtml(document.getElementById("billService").value)}</td></tr>`;
   }
 
   Array.from(document.querySelectorAll("#billItemsBody tr")).forEach(tr => {
     if (tr.children.length > 3) {
       const row = `<tr>
-        <td style="padding:10px; border:1px solid #eee">${tr.children[0].textContent}</td>
-        <td style="padding:10px; border:1px solid #eee; text-align:center">${tr.children[1].textContent}</td>
-        <td style="padding:10px; border:1px solid #eee; text-align:right">${tr.children[3].textContent}</td>
+        <td style="padding:10px; border:1px solid #eee">${escapeHtml(tr.children[0].textContent)}</td>
+        <td style="padding:10px; border:1px solid #eee; text-align:center">${escapeHtml(tr.children[1].textContent)}</td>
+        <td style="padding:10px; border:1px solid #eee; text-align:right">${escapeHtml(tr.children[3].textContent)}</td>
       </tr>`;
       printBody.innerHTML += row;
     }
   });
-  
+
   document.body.classList.add("printing-invoice");
   window.print();
   document.body.classList.remove("printing-invoice");
@@ -2648,15 +3226,15 @@ function showAptDetailsModal(dateLabel, apts) {
     html += `<tr><td colspan="5" style="text-align: center; padding: 32px; color: var(--muted); font-size: 14px;"><i class="fa-solid fa-calendar-xmark" style="font-size: 24px; margin-bottom: 8px; display: block;"></i>No appointments scheduled for this day.</td></tr>`;
   } else {
     apts.forEach(a => {
-      const statusClass = a.status === "Confirmed" ? "status-paid" : "status-pending";
+      const statusLower = (a.status || '').toLowerCase();
+      const statusClass = (statusLower === "confirmed" || statusLower === "completed") ? "status-paid" : "status-pending";
       html += `
         <tr style="border-bottom: 1px solid var(--border)">
-          <td style="padding: 14px 16px; font-weight: 600; color: var(--accent);">${a.time}</td>
-          <td style="padding: 14px 16px; font-weight: 700; color: var(--text);">${a.name}</td>
-          <td style="padding: 14px 16px; color: var(--text);">${a.doctor}</td>
-          <td style="padding: 14px 16px;"><span class="badge" style="background: var(--sidebar-hover); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted);">${a.type}</span></td>
-          <td style="padding: 14px 16px; color: var(--text); font-size: 12px;">${a.advice || '-'}</td>
-          <td style="padding: 14px 16px;"><span class="status-indicator ${statusClass}" style="padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; display: inline-block;">${a.status}</span></td>
+          <td style="padding: 14px 16px; font-weight: 600; color: var(--accent);">${escapeHtml(a.time || '10:00')}</td>
+          <td style="padding: 14px 16px; font-weight: 700; color: var(--text);">${escapeHtml(a.name || a.patient_name || 'Patient')}</td>
+          <td style="padding: 14px 16px; color: var(--text);">${escapeHtml(a.doctor || 'Dr. Priya S.')}</td>
+          <td style="padding: 14px 16px;"><span class="badge" style="background: var(--sidebar-hover); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted);">${escapeHtml(a.type || 'Consultation')}</span></td>
+          <td style="padding: 14px 16px;"><span class="status-indicator ${statusClass}" style="padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; display: inline-block;">${escapeHtml(a.status || 'Scheduled')}</span></td>
         </tr>
       `;
     });
@@ -2666,11 +3244,6 @@ function showAptDetailsModal(dateLabel, apts) {
   document.getElementById("aptModalContent").innerHTML = html;
   modal.style.display = "flex";
 }
-
-// Centralized API configuration: defaults to localhost for development, and points to the live Render web service in production.
-const API_URL = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-  ? "http://localhost:5000/api"
-  : "https://homeo-clinic-patient-management.onrender.com/api";
 
 function initLoginPage() {
   const form = document.getElementById("loginForm");
@@ -2735,6 +3308,7 @@ async function getBackendPatients() {
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const response = await fetch(`${API_URL}/patients`, { headers });
+    if (handleUnauthorized(response)) return [];
     if (response.ok) return await response.json();
   } catch (err) {
     console.error("Backend error:", err);
@@ -2748,6 +3322,7 @@ async function getBackendAppointments() {
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const response = await fetch(`${API_URL}/appointments`, { headers });
+    if (handleUnauthorized(response)) return [];
     if (response.ok) return await response.json();
   } catch (err) {
     console.error("Appointments Fetch Error:", err);
@@ -2761,6 +3336,7 @@ async function getBackendBilling() {
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const response = await fetch(`${API_URL}/billing`, { headers });
+    if (handleUnauthorized(response)) return [];
     if (response.ok) return await response.json();
   } catch (err) {
     console.error("Billing Fetch Error:", err);
@@ -2774,11 +3350,33 @@ async function getBackendPrescriptions() {
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const response = await fetch(`${API_URL}/prescriptions`, { headers });
+    if (handleUnauthorized(response)) return [];
     if (response.ok) return await response.json();
   } catch (err) {
     console.error("Prescriptions Fetch Error:", err);
   }
   return [];
+}
+
+function refreshDerivedAppointmentLists() {
+  const todayStr = getLocalISODate(new Date());
+  PAST_APPOINTMENTS.length = 0;
+  FOLLOWUPS.length = 0;
+
+  APPOINTMENTS.forEach(a => {
+    const aptDate = a.date ? String(a.date).slice(0, 10) : '';
+    const sLower = (a.status || '').toLowerCase();
+    if ((aptDate && aptDate < todayStr) || sLower === 'completed' || sLower === 'attended' || sLower === 'cancelled' || sLower === 'no show') {
+      PAST_APPOINTMENTS.push(a);
+    } else if ((a.type || '').toLowerCase() === 'follow-up' || a.follow_up_required) {
+      const daysDiff = aptDate ? Math.ceil((new Date(aptDate) - new Date(todayStr)) / 86400000) : 7;
+      FOLLOWUPS.push({
+        name: a.name || a.patient_name || 'Patient',
+        date: aptDate || 'Upcoming',
+        urgency: daysDiff <= 1 ? 'high' : daysDiff <= 4 ? 'medium' : 'low'
+      });
+    }
+  });
 }
 
 // ── CASE SHEET SUBMISSION (register.html) ─────────────────────
@@ -2920,7 +3518,6 @@ async function submitCaseSheet() {
 
 // ── QUICK ACTIONS ─────────────────────────────────────────────
 function initQuickActions() {
-  // Communications button → navigate to communications page
   const commBtn = document.getElementById('qa-communications');
   if (commBtn) {
     commBtn.addEventListener('click', () => {
@@ -2928,19 +3525,19 @@ function initQuickActions() {
     });
   }
 
-  // Book Appointment quick action → open modal
   const bookAptBtn = document.getElementById('qa-book-apt');
   if (bookAptBtn) {
     bookAptBtn.addEventListener('click', () => {
       const overlay = document.getElementById('modalOverlay');
       if (overlay) {
-        overlay.hidden = false;
-        overlay.classList.add('active');
+        if (typeof openAppointmentModal === 'function') openAppointmentModal(null);
+        else overlay.hidden = false;
+      } else {
+        window.location.href = 'appointments.html?book=1';
       }
     });
   }
 
-  // Generate Bill quick action → navigate to billing
   const billingBtn = document.getElementById('qa-billing');
   if (billingBtn) {
     billingBtn.addEventListener('click', () => {
@@ -3107,17 +3704,47 @@ async function initCommunicationsPage() {
 
       tbody.innerHTML = logs.map((entry, i) => {
         const when = new Date(entry.sent_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' });
+        const ch = escapeHtml(entry.channel);
+        const rec = escapeHtml(entry.recipients);
+        const msg = escapeHtml(entry.message);
         return `<tr>
           <td>${i + 1}</td>
-          <td style="white-space:nowrap;">${when}</td>
-          <td><span class="ch-badge ch-${entry.channel}">${entry.channel}</span></td>
-          <td style="max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${entry.recipients}">${entry.recipients}</td>
-          <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${entry.message}">${entry.message}</td>
+          <td style="white-space:nowrap;">${escapeHtml(when)}</td>
+          <td><span class="ch-badge ch-${ch.toLowerCase()}">${ch}</span></td>
+          <td style="max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${rec}">${rec}</td>
+          <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${msg}">${msg}</td>
         </tr>`;
       }).join('');
     } catch (e) {
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:16px;">Could not load history — is the server running?</td></tr>';
     }
+  }
+
+  // Launch external WhatsApp / Email app for direct delivery
+  const openExtBtn = document.getElementById('openExternalMsgBtn');
+  if (openExtBtn) {
+    openExtBtn.addEventListener('click', () => {
+      const text = msgBody.value.trim();
+      if (!text) { showToast('Please type a message first', 'error'); return; }
+      const channel = getSelectedChannel();
+      const firstId = [...selectedPatients][0];
+      const pat = firstId ? allPatients.find(p => p.id === firstId) : null;
+
+      if (channel === 'WhatsApp') {
+        const rawPhone = pat && pat.phone ? pat.phone.replace(/[^\d]/g, '') : '';
+        const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+        const url = phone
+          ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}`
+          : `https://wa.me/?text=${encodeURIComponent(text)}`;
+        window.open(url, '_blank');
+      } else if (channel === 'Email') {
+        const email = pat && pat.email ? pat.email : '';
+        window.location.href = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(CLINIC_SETTINGS.clinic_name || 'Jireh Homeopathy')}&body=${encodeURIComponent(text)}`;
+      } else {
+        const phone = pat && pat.phone ? pat.phone : '';
+        window.location.href = `sms:${phone}?body=${encodeURIComponent(text)}`;
+      }
+    });
   }
 
   // ── 7. Send button — POST to backend
@@ -3132,9 +3759,10 @@ async function initCommunicationsPage() {
 
       const channel    = getSelectedChannel();
       const recipients = getRecipientLabel();
+      const singlePatientId = selectedPatients.size === 1 ? [...selectedPatients][0] : null;
 
       sendBtn.disabled = true;
-      sendBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending…';
+      sendBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Logging…';
 
       try {
         const res = await fetch(`${API_URL}/communications`, {
@@ -3143,11 +3771,16 @@ async function initCommunicationsPage() {
             'Content-Type': 'application/json',
             ...(token ? { 'Authorization': `Bearer ${token}` } : {})
           },
-          body: JSON.stringify({ channel, recipients, message: text })
+          body: JSON.stringify({
+            channel,
+            recipients,
+            message: text,
+            patient_id: singlePatientId
+          })
         });
 
         if (res.ok) {
-          showToast(`Message sent via ${channel} to ${recipients}`, 'success');
+          showToast(`Message logged (${channel}) for ${recipients}. Use "Send via App" to deliver directly if needed.`, 'success');
           msgBody.value = '';
           updatePreview();
           selectedPatients.clear();
@@ -3155,13 +3788,13 @@ async function initCommunicationsPage() {
           await loadHistory();
         } else {
           const err = await res.json();
-          showToast(err.error || 'Failed to send message', 'error');
+          showToast(err.error || 'Failed to log message', 'error');
         }
       } catch (e) {
         showToast('Server not reachable. Is the backend running?', 'error');
       } finally {
         sendBtn.disabled = false;
-        sendBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Send Message';
+        sendBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Log & Send';
       }
     });
   }
@@ -3178,8 +3811,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const welcomeStr = document.querySelector('.breadcrumb strong');
   if (welcomeStr) welcomeStr.textContent = headerUserName;
 
-  console.log("DOM fully loaded and parsed. Initializing components...");
-  
+  // 0. Sync clinic settings and medicines catalog from server first
+  await loadClinicSettings();
+  await loadBackendMedicines();
+
   // 1. Initialize UI
   initTheme();
   initNotificationPanel();
@@ -3204,15 +3839,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   initLoginPage();
   initCommunicationsPage();
 
-  console.log("All UI modules initialized.");
-
-  // 2. Load patients from backend (for both dashboard sidebar and patients page)
+  // 2. Load patients from backend
   const backendPatients = await getBackendPatients();
   if (backendPatients.length > 0) {
-    // Populate global PATIENTS array with backend data
     PATIENTS.length = 0;
-    
-    // Also reset and calculate dashboard stats
     PATIENT_DATA.total = backendPatients.length;
     PATIENT_DATA.new = 0;
     PATIENT_DATA.repeat = 0;
@@ -3237,35 +3867,35 @@ document.addEventListener("DOMContentLoaded", async () => {
         color: colors[i % colors.length],
         tag: tagValue
       });
-      
+
       if (tagValue === 'new') PATIENT_DATA.new++;
       else if (tagValue === 'repeat') PATIENT_DATA.repeat++;
       else PATIENT_DATA.old++;
     });
   }
 
-  // 3. Render patients table (patients.html page)
   if (document.getElementById("allPatientsTable")) {
     renderAllPatients(PATIENTS);
   }
 
-  // 4. Load appointments from backend
+  // 3. Load appointments from backend & compute derived lists
   const apts = await getBackendAppointments();
   if (apts.length > 0) {
     APPOINTMENTS.length = 0;
     apts.forEach(a => APPOINTMENTS.push({ ...a, name: a.patient_name || a.name }));
   }
+  refreshDerivedAppointmentLists();
+
   if (document.getElementById("appointmentsBody")) {
     renderAppointments("all");
   }
 
-  // 4.5. Load billing data and compute revenue for Weekly and Monthly charts
+  // 4. Load billing data and compute revenue for Weekly and Monthly charts
   try {
     const bills = await getBackendBilling();
     const today = new Date();
-    
-    // Weekly calculation (Mon-Sun of current week)
-    const currentDay = today.getDay(); // 0 is Sun, 1 is Mon...
+
+    const currentDay = today.getDay();
     const distToMon = (currentDay + 6) % 7;
     const monday = new Date(today);
     monday.setDate(today.getDate() - distToMon);
@@ -3276,11 +3906,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     sunday.setHours(23, 59, 59, 999);
 
     const weeklyValues = [0, 0, 0, 0, 0, 0, 0];
-    const monthFullNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const monthAbbrs = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const currentMonthIdx = today.getMonth();
-    
-    // Build last 7 months labels & values for monthly chart
+
     const monthlyLabels = [];
     const monthlyValues = [];
     for (let i = 6; i >= 0; i--) {
@@ -3295,14 +3922,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (isNaN(bd.getTime())) bd = new Date(b.date.replace(" ", "T"));
         if (!isNaN(bd.getTime())) {
           const amt = parseFloat(b.total_amount) || parseFloat(b.subtotal_amount) || 0;
-          
-          // Check if in current week
           if (bd >= monday && bd <= sunday) {
-            const dayIdx = (bd.getDay() + 6) % 7; // 0=Mon, 6=Sun
+            const dayIdx = (bd.getDay() + 6) % 7;
             weeklyValues[dayIdx] += amt;
           }
-
-          // Check monthly match
           for (let i = 6; i >= 0; i--) {
             const mDate = new Date(today.getFullYear(), today.getMonth() - i, 1);
             if (bd.getFullYear() === mDate.getFullYear() && bd.getMonth() === mDate.getMonth()) {
@@ -3324,7 +3947,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (document.getElementById("calendarGrid")) {
     renderCalendar();
   }
-  
+
   renderPastAppointments();
   renderPatients();
   renderMedicines();
@@ -3335,8 +3958,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   initCounters();
   populatePatientDatalist();
   populateMedicineDropdowns();
-  
-  console.log("Startup sequence complete.");
+
+  // Auto-load patient on billing.html after PATIENTS array is populated
+  if (document.getElementById("billing-page-container")) {
+    const billPid = new URLSearchParams(window.location.search).get("id");
+    if (billPid) {
+      const billInput = document.getElementById("billPatientID");
+      if (billInput) billInput.value = billPid;
+      selectPatientForBilling(billPid);
+    }
+  }
+
+  // Open appointment modal if navigated via ?book=1
+  if (new URLSearchParams(window.location.search).get("book") === "1" && document.getElementById("modalOverlay")) {
+    openAppointmentModal(null);
+  }
 });
 
 // Global Tab Switch for Patient Details

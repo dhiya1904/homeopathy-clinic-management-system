@@ -1,6 +1,7 @@
 # Environment variables — NEVER commit secrets
 .env
 .env.*
+!.env.example
 
 # Dependencies
 node_modules/
@@ -16,3 +17,4 @@ coverage/
 # Local database file (SQLite — no longer used but kept for safety)
 *.sqlite
 *.db
+clinic-settings.json

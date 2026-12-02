@@ -231,10 +231,10 @@
 
       <form id="loginForm">
         <div class="form-group">
-          <label for="email">Clinic ID or Email</label>
+          <label for="email">Username or Email</label>
           <div class="input-wrapper">
             <i class="fa-solid fa-envelope"></i>
-            <input type="text" id="email" placeholder="admin@homeocare.com" required />
+            <input type="text" id="email" placeholder="admin or admin@jirehhomoeo.com" autocomplete="username" required />
           </div>
         </div>
 
@@ -242,17 +242,17 @@
           <label for="password">Password</label>
           <div class="input-wrapper">
             <i class="fa-solid fa-lock"></i>
-            <input type="password" id="password" placeholder="••••••••" required />
+            <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" required />
             <i class="fa-solid fa-eye pass-toggle" id="togglePass"></i>
           </div>
         </div>
 
         <div class="login-options">
           <label class="remember-me">
-            <input type="checkbox" />
+            <input type="checkbox" id="rememberMe" />
             Remember me
           </label>
-          <a href="#" class="forgot-pass">Forgot Password?</a>
+          <a href="#" class="forgot-pass" id="forgotPassLink">Forgot Password?</a>
         </div>
 
         <button type="submit" class="btn-login" id="loginBtn">
@@ -262,10 +262,7 @@
       </form>
 
       <div class="login-footer">
-        Don't have an account? <a href="#">Contact Support</a><br><br>
-        <div style="padding-top: 10px; border-top: 1px solid var(--border)">
-          <span style="font-size: 13px">New Patient?</span> <a href="register.html">Register Here</a>
-        </div>
+        Need help signing in? <a href="#" id="contactSupportLink">Contact Clinic Admin</a>
       </div>
     </div>
   </div>
@@ -273,10 +270,34 @@
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
 
   <script>
-    // Centralized API configuration: defaults to localhost for development, and points to the live Render web service in production.
-    const API_URL = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-      ? "http://localhost:5000/api"
-      : "https://homeo-clinic-patient-management.onrender.com/api";
+    // Centralized API configuration: works seamlessly on localhost, Live Server, or any deployed domain.
+    const API_URL = (() => {
+      if (window.location.protocol === "file:") return "http://localhost:5000/api";
+      if ((window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && window.location.port !== "5000") {
+        return "http://localhost:5000/api";
+      }
+      return `${window.location.origin}/api`;
+    })();
+
+    // Load remembered username and clinic branding
+    (async function initLoginBranding() {
+      const remembered = localStorage.getItem("remembered_username");
+      if (remembered) {
+        const emailInput = document.getElementById("email");
+        const remChk = document.getElementById("rememberMe");
+        if (emailInput) emailInput.value = remembered;
+        if (remChk) remChk.checked = true;
+      }
+      try {
+        const res = await fetch(`${API_URL}/settings`);
+        if (res.ok) {
+          const settings = await res.json();
+          if (settings.clinic_name) {
+            document.title = `Login | ${settings.clinic_name}`;
+          }
+        }
+      } catch (_) {}
+    })();
 
     // ── Toast ──────────────────────────────────────────────────
     function showToast(msg, type = "success") {
@@ -286,6 +307,16 @@
       clearTimeout(t._timer);
       t._timer = setTimeout(() => { t.className = "toast"; }, 3500);
     }
+
+    document.getElementById("forgotPassLink")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      showToast("Please ask your clinic administrator to reset your password in Settings → Staff Accounts.", "error");
+    });
+
+    document.getElementById("contactSupportLink")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      showToast("Please contact your clinic administrator for account access.");
+    });
 
     // ── Eye toggle ─────────────────────────────────────────────
     document.getElementById("togglePass").addEventListener("click", function () {
@@ -302,10 +333,11 @@
 
       const username = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value;
+      const rememberMe = document.getElementById("rememberMe")?.checked;
       const btn = document.getElementById("loginBtn");
 
       if (!username || !password) {
-        showToast("Please enter your ID and password.", "error");
+        showToast("Please enter your username/email and password.", "error");
         return;
       }
 
@@ -322,12 +354,23 @@
         const data = await response.json();
 
         if (response.ok) {
+          if (rememberMe) {
+            localStorage.setItem("remembered_username", username);
+          } else {
+            localStorage.removeItem("remembered_username");
+          }
           localStorage.setItem("token", data.token);
           localStorage.setItem("clinicName", data.clinic_name || "Jireh Homeopathy");
+          localStorage.setItem("clinic-name", data.clinic_name || "Jireh Homeopathy");
+          const displayName = (data.user && (data.user.full_name || data.user.username)) || "Dr. Priya S.";
+          localStorage.setItem("doctor-name", displayName);
+          localStorage.setItem("user_name", displayName);
+          localStorage.setItem("user_role", (data.user && data.user.role) || "admin");
+          localStorage.setItem("admin-role", (data.user && data.user.role === "admin") ? "Administrator" : ((data.user && data.user.role) || "Staff"));
           showToast("Login successful! Redirecting...");
           setTimeout(() => {
             window.location.href = "index.html";
-          }, 1000);
+          }, 800);
         } else {
           showToast(data.error || "Login failed. Check your credentials.", "error");
           btn.disabled = false;
@@ -335,7 +378,7 @@
         }
       } catch (err) {
         console.error("Login error:", err);
-        showToast("Cannot reach server. Is the backend running on port 5000?", "error");
+        showToast("Cannot reach server. Please ensure the backend is running.", "error");
         btn.disabled = false;
         btn.innerHTML = '<span>Sign In to Dashboard</span><i class="fa-solid fa-arrow-right"></i>';
       }

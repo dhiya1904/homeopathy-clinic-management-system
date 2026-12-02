@@ -700,13 +700,13 @@
       try {
         const token = localStorage.getItem("token");
         if (casesheetId) {
-          const res = await fetch(`http://localhost:5000/api/casesheets/detail/${casesheetId}`, {
+          const res = await fetch(`${API_URL}/casesheets/detail/${casesheetId}`, {
             headers: token ? { 'Authorization': `Bearer ${token}` } : {}
           });
           if (res.ok) casesheetData = await res.json();
         } else if (isFollowUp) {
           // Fetch the latest casesheet for pre-filling
-          const res = await fetch(`http://localhost:5000/api/casesheets/${id}`, {
+          const res = await fetch(`${API_URL}/casesheets/${id}`, {
             headers: token ? { 'Authorization': `Bearer ${token}` } : {}
           });
           if (res.ok) {
@@ -721,9 +721,9 @@
       const cs = casesheetData ? casesheetData.data : null;
 
       // Populate basic fields (Fixed for the patient)
-      document.getElementById('regNo').value = p.id;
-      document.getElementById('regDate').value = cs?.regDate || "2026-05-01";
-      document.getElementById('referredBy').value = cs?.referredBy || "Dr. Priya S.";
+      document.getElementById('regNo').value = p.patient_code || p.id;
+      document.getElementById('regDate').value = cs?.regDate || new Date().toLocaleDateString('sv-SE');
+      document.getElementById('referredBy').value = cs?.referredBy || (localStorage.getItem('doctor-name') || 'Dr. Priya S.');
       document.getElementById('fullName').value = p.name;
       document.getElementById('gender').value = p.gender || "Female";
       document.getElementById('age').value = p.age || "";
@@ -932,14 +932,9 @@
       };
 
       const submitBtns = document.querySelectorAll('.sticky-footer button');
+      const primaryBtn = document.querySelector('.sticky-footer .btn-primary');
       submitBtns.forEach(btn => btn.disabled = true);
-      const originalText = document.querySelector('.sticky-footer .btn-primary').innerHTML;
-      document.querySelector('.sticky-footer .btn-primary').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
-
-      // Determine API URL (same logic as script.js?v=1784972763365)
-      const API_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-        ? 'http://localhost:5000/api'
-        : 'https://homeo-clinic-patient-management.onrender.com/api';
+      if (primaryBtn) primaryBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
 
       const token = localStorage.getItem('token');
       const authHeaders = { 
@@ -957,12 +952,45 @@
         if (response.ok) {
           const resData = await response.json();
           const patientId = resData.patient ? resData.patient.id : null;
-          
+
+          // Collect complete case sheet form data
+          const formData = new FormData(form);
+          const dataObj = {};
+          for (let [key, value] of formData.entries()) {
+            if (key.endsWith('[]')) {
+              if (!dataObj[key]) dataObj[key] = [];
+              dataObj[key].push(value);
+            } else {
+              dataObj[key] = value;
+            }
+          }
+
+          const urlParams = new URLSearchParams(window.location.search);
+          const isFollowUp = urlParams.get('followup') === 'true' || urlParams.get('newVisit') === 'true';
+
           if (patientId) {
-            // 2. Create Appointment Record safely
+            // 1. Save full Case Sheet JSON to /api/casesheets
+            try {
+              const csRes = await fetch(`${API_URL}/casesheets`, {
+                method: 'POST',
+                headers: authHeaders,
+                body: JSON.stringify({
+                  patient_id: patientId,
+                  casesheet_type: isFollowUp ? 'Follow-up' : 'Initial',
+                  data: dataObj
+                })
+              });
+              if (!csRes.ok) {
+                console.warn('Case sheet save returned status:', csRes.status);
+              }
+            } catch (e) {
+              console.warn('Could not save casesheet record:', e);
+            }
+
+            // 2. Create or complete Appointment Record safely
             try {
               const aptDate = document.getElementById('regDate')?.value || new Date().toLocaleDateString('sv-SE');
-              const doctorName = document.querySelector('[name="fs_doctor"]')?.value || 'Dr. Priya S.';
+              const doctorName = document.querySelector('[name="fs_doctor"]')?.value || localStorage.getItem('doctor-name') || 'Dr. Priya S.';
               
               let existingApt = null;
               try {
@@ -974,8 +1002,8 @@
               } catch (e) {}
               
               if (existingApt) {
-                await fetch(`${API_URL}/appointments/${existingApt.id}`, {
-                  method: 'PUT',
+                await fetch(`${API_URL}/appointments/${existingApt.id}/status`, {
+                  method: 'PATCH',
                   headers: authHeaders,
                   body: JSON.stringify({ status: 'Completed' })
                 });
@@ -988,7 +1016,7 @@
                     doctor: doctorName,
                     date: aptDate,
                     time: '10:00',
-                    type: 'Consultation',
+                    type: isFollowUp ? 'Follow-up' : 'Consultation',
                     status: 'Completed'
                   })
                 });
@@ -1001,6 +1029,7 @@
             try {
               const prescriptionText = document.querySelector('[name="fs_rx"]')?.value.trim();
               const reviewDate = document.querySelector('[name="fs_review"]')?.value || null;
+              const doctorName = document.querySelector('[name="fs_doctor"]')?.value || localStorage.getItem('doctor-name') || 'Dr. Priya S.';
               
               if (prescriptionText || reviewDate) {
                 await fetch(`${API_URL}/prescriptions`, {
@@ -1016,9 +1045,20 @@
                 });
               }
 
+              // Sync any prescribed remedies into inventory
+              const acuteText = dataObj['fs_acute'] || '';
+              const constText = dataObj['fs_const'] || '';
+              [prescriptionText, acuteText, constText].forEach(txt => {
+                if (txt && typeof syncMedicineInventory === 'function') {
+                  txt.split(/[\n,;]+/).forEach(item => {
+                    const clean = item.replace(/[-|].*$/, '').trim();
+                    if (clean.length > 2) syncMedicineInventory(clean);
+                  });
+                }
+              });
+
               // Auto-schedule Follow-up Appointment on calendar for the review date
               if (reviewDate) {
-                const doctorName = document.querySelector('[name="fs_doctor"]')?.value || 'Dr. Priya S.';
                 await fetch(`${API_URL}/appointments`, {
                   method: 'POST',
                   headers: authHeaders,
@@ -1033,9 +1073,11 @@
                   })
                 });
               }
-              // Auto-create Billing invoice record for consultation fee so Revenue/Reports update dynamically
-              try {
-                const consultFee = parseFloat(localStorage.getItem("consultation-fee")) || 500;
+
+              // Auto-create consultation bill only when printing/saving directly (avoid duplicate when going to billing.html)
+              if (action !== 'bill') {
+                const selectedDoc = (typeof AVAILABLE_DOCTORS !== 'undefined' && AVAILABLE_DOCTORS.find(d => d.name === doctorName)) || null;
+                const consultFee = selectedDoc ? (Number(selectedDoc.charge) || 350) : (parseFloat(localStorage.getItem("consultation-fee")) || 350);
                 await fetch(`${API_URL}/billing`, {
                   method: 'POST',
                   headers: authHeaders,
@@ -1047,11 +1089,9 @@
                     total_amount: consultFee,
                     payment_mode: 'Cash',
                     status: 'Paid',
-                    items_json: JSON.stringify([{ description: 'Homoeopathic Consultation & Case Taking', amount: consultFee }])
+                    items_json: [{ description: 'Homoeopathic Consultation & Case Taking', quantity: 1, price: consultFee }]
                   })
                 });
-              } catch (e) {
-                console.warn('Could not auto-create billing record:', e);
               }
             } catch (e) {
               console.warn('Could not auto-create prescription or follow-up appointment:', e);
@@ -1083,18 +1123,16 @@
           if (response.status === 401 || response.status === 403) {
             localStorage.removeItem('token');
             setTimeout(() => { window.location.href = 'login.html'; }, 1500);
-          } else if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Case Sheet';
+          } else {
+            submitBtns.forEach(btn => btn.disabled = false);
+            if (primaryBtn) primaryBtn.innerHTML = '<i class="fa-solid fa-receipt"></i> Save & Generate Bill';
           }
         }
       } catch (err) {
         console.error("submitCaseSheet network error:", err);
         showToast('Could not reach the server: ' + (err.message || 'Is the backend running?'), 'error');
-        if (submitBtn) {
-          submitBtn.disabled = false;
-          submitBtn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Save Case Sheet';
-        }
+        submitBtns.forEach(btn => btn.disabled = false);
+        if (primaryBtn) primaryBtn.innerHTML = '<i class="fa-solid fa-receipt"></i> Save & Generate Bill';
       }
     }
 
@@ -1154,9 +1192,11 @@
     }
 
     function printCaseSheet() {
+      const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const clinicTitle = esc(localStorage.getItem('clinic-name') || 'Jireh Homeopathy');
       const getVal = (name) => {
         const el = document.querySelector(`[name="${name}"]`) || document.getElementById(name);
-        return el ? el.value : '';
+        return esc(el ? el.value : '');
       };
 
       // Helper to extract table rows
@@ -1168,7 +1208,7 @@
           if (inputs.some(input => input.value.trim() !== '')) {
             html += '<tr>';
             inputs.forEach(input => {
-              html += `<td>${input.value}</td>`;
+              html += `<td>${esc(input.value)}</td>`;
             });
             html += '</tr>';
           }
@@ -1183,12 +1223,12 @@
       const printLayout = document.getElementById('case-sheet-print-layout');
       if (!printLayout) return;
 
-      // Build Pages matching JIREH HOMOEOPATHY CASE RECORD
+      // Build Pages matching Clinic Case Record
       let html = `
         <!-- PAGE 1 -->
         <div class="print-page">
           <div class="print-header">
-            <h1>Jireh Homoeopathy</h1>
+            <h1>${clinicTitle}</h1>
             <p>Comprehensive Case Record & Management System</p>
           </div>
           

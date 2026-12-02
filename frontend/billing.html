@@ -268,14 +268,14 @@
                   <span id="sumOther">₹0.00</span>
                 </div>
                 <div style="display:flex; justify-content:space-between">
-                  <span style="color:var(--muted)">GST (18%):</span>
-                  <span id="sumTax">₹90.00</span>
+                  <span style="color:var(--muted)" id="sumTaxLabel">GST (0%):</span>
+                  <span id="sumTax">₹0.00</span>
                 </div>
               </div>
 
               <div class="grand-total" style="margin-top:1.5rem; padding:1rem; background:var(--accent); border-radius:12px; text-align:center; color:black">
                 <span style="font-size:0.75rem; font-weight:bold; text-transform:uppercase; letter-spacing:1px">Final Amount</span>
-                <div style="font-size:1.8rem; font-weight:900" id="sumGrandTotal">₹590.00</div>
+                <div style="font-size:1.8rem; font-weight:900" id="sumGrandTotal">₹350.00</div>
               </div>
 
               <div class="form-group" style="margin-top:1.5rem">
@@ -301,6 +301,31 @@
 
       </div>
 
+      <!-- Recent Invoices History -->
+      <div class="card table-card" style="margin-top: 2rem;">
+        <div class="card-header">
+          <h3 class="card-title"><i class="fa-solid fa-clock-rotate-left"></i> Recent Invoices</h3>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Bill No</th>
+                <th>Date</th>
+                <th>Patient</th>
+                <th>Mode</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="recentBillsBody">
+              <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:1.5rem;">Loading invoices...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
     </main>
   </div>
 
@@ -310,8 +335,8 @@
       <div style="display:flex; justify-content:space-between; border-bottom:2px solid #000; padding-bottom:20px; margin-bottom:30px">
         <div>
           <h1 class="clinic-name" style="margin:0; font-size:24px">Jireh Homeopathy</h1>
-          <p style="margin:5px 0; color:#666">123 Wellness Road, Health City</p>
-          <p style="margin:5px 0; color:#666">Tel: +91 98765 43210</p>
+          <p id="printClinicAddress" style="margin:5px 0; color:#666">123 Wellness Road, Health City</p>
+          <p id="printClinicPhone" style="margin:5px 0; color:#666">Tel: +91 98765 43210</p>
         </div>
         <div style="text-align:right">
           <h2 style="margin:0; color:var(--accent)">INVOICE</h2>
@@ -350,7 +375,7 @@
             <span id="printDiscount"></span>
           </div>
           <div style="display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px solid #000">
-            <span>GST (18%):</span>
+            <span id="printTaxLabel">GST (0%):</span>
             <span id="printTax"></span>
           </div>
           <div style="display:flex; justify-content:space-between; padding:10px 0; font-weight:800; font-size:18px">
@@ -360,7 +385,7 @@
         </div>
       </div>
 
-      <div style="margin-top:50px; border-top:1px solid #eee; padding-top:20px; text-align:center; font-size:12px; color:#999">
+      <div id="printFooterText" style="margin-top:50px; border-top:1px solid #eee; padding-top:20px; text-align:center; font-size:12px; color:#999">
         Thank you for choosing Jireh Homeopathy. Get well soon!
       </div>
     </div>

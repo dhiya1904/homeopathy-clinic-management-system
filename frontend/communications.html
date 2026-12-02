@@ -261,6 +261,7 @@
       <ul class="nav-list" role="menubar">
         <li class="nav-item" role="none"><a href="index.html"        class="nav-link" role="menuitem" data-section="dashboard"><i class="fa-solid fa-gauge-high nav-icon"></i><span class="nav-label">Dashboard</span></a></li>
         <li class="nav-item" role="none"><a href="patients.html"     class="nav-link" role="menuitem" data-section="patients"><i class="fa-solid fa-user-group nav-icon"></i><span class="nav-label">Patients</span></a></li>
+        <li class="nav-item" role="none"><a href="register.html"     class="nav-link" role="menuitem" id="nav-register" data-section="register"><i class="fa-solid fa-user-plus nav-icon"></i><span class="nav-label">Register</span></a></li>
         <li class="nav-item" role="none"><a href="appointments.html" class="nav-link" role="menuitem" data-section="appointments"><i class="fa-solid fa-calendar-check nav-icon"></i><span class="nav-label">Appointments</span></a></li>
         <li class="nav-item" role="none"><a href="medicines.html"    class="nav-link" role="menuitem" data-section="medicines"><i class="fa-solid fa-flask nav-icon"></i><span class="nav-label">Prescription</span></a></li>
         <li class="nav-item" role="none"><a href="billing.html"      class="nav-link" role="menuitem" data-section="billing"><i class="fa-solid fa-file-invoice-dollar nav-icon"></i><span class="nav-label">Billing</span></a></li>
@@ -374,10 +375,18 @@
         <textarea id="msgBody" class="comm-textarea" rows="10" placeholder="Type your message here… or pick a template below"></textarea>
         <div class="composer-meta">
           <span id="charCount">0 / 500</span>
-          <button class="btn btn-primary" id="sendMsgBtn" style="padding:10px 24px;">
-            <i class="fa-solid fa-paper-plane"></i> Send Message
-          </button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-secondary" id="openExternalMsgBtn" type="button" style="padding:10px 14px;" title="Open in WhatsApp or Email client for immediate sending">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> Send via App
+            </button>
+            <button class="btn btn-primary" id="sendMsgBtn" style="padding:10px 24px;">
+              <i class="fa-solid fa-paper-plane"></i> Log &amp; Send
+            </button>
+          </div>
         </div>
+        <p style="margin:0; font-size:0.75rem; color:var(--text-muted);">
+          Messages are recorded in Clinic History. Use <strong>Send via App</strong> to launch WhatsApp or Email directly for the selected patient.
+        </p>
         <details class="template-section">
           <summary><i class="fa-solid fa-book-open"></i> &nbsp;Message Templates</summary>
           <ul id="templateList">
