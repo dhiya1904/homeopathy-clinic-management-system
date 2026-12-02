@@ -7,11 +7,14 @@ if (typeof DOMPurify === 'undefined') {
   window.DOMPurify = { sanitize: (str) => str };
 }
 
-// Centralized API configuration: works seamlessly on localhost, Live Server, or any deployed domain.
+// Centralized API configuration: works seamlessly on localhost, Render static site, Render web service, or any custom domain.
 const API_URL = (() => {
   if (window.location.protocol === "file:") return "http://localhost:5000/api";
   if ((window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && window.location.port !== "5000") {
     return "http://localhost:5000/api";
+  }
+  if (window.location.hostname === "homeo-clinic-patient-management-1.onrender.com") {
+    return "https://homeo-clinic-patient-management.onrender.com/api";
   }
   return `${window.location.origin}/api`;
 })();
