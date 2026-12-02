@@ -2378,7 +2378,16 @@ function loadAvailableDoctors() {
 
 function saveAvailableDoctors() {
   localStorage.setItem("available-doctors", JSON.stringify(AVAILABLE_DOCTORS));
+  CLINIC_SETTINGS.doctors = AVAILABLE_DOCTORS;
   applyAvailableDoctorsToDropdowns();
+  const token = localStorage.getItem("token");
+  if (token) {
+    fetch(`${API_URL}/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+      body: JSON.stringify({ ...CLINIC_SETTINGS, doctors: AVAILABLE_DOCTORS })
+    }).catch(() => {});
+  }
 }
 
 function applyAvailableDoctorsToDropdowns() {
@@ -2527,6 +2536,9 @@ async function loadClinicSettings() {
         localStorage.setItem("clinicName", s.clinic_name);
         applyClinicName(s.clinic_name);
       }
+      if (s.primary_doctor) {
+        localStorage.setItem("primary-doctor", s.primary_doctor);
+      }
       if (Array.isArray(s.doctors) && s.doctors.length > 0) {
         AVAILABLE_DOCTORS = s.doctors;
         localStorage.setItem("available-doctors", JSON.stringify(AVAILABLE_DOCTORS));
@@ -2601,7 +2613,7 @@ function initSettingsPage() {
   };
   populateSettingsInputs();
 
-  document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+  const saveAllSettings = async () => {
     const newName = document.getElementById("setClinicName")?.value.trim() || "Jireh Homeopathy";
     const newDoc = document.getElementById("setDoctorName")?.value.trim() || "Dr. Priya S.";
     const newEmail = document.getElementById("setClinicEmail")?.value.trim() || "";
@@ -2613,6 +2625,7 @@ function initSettingsPage() {
 
     setClinicName(newName);
     setDoctorName(newDoc, localStorage.getItem("admin-role") || "Administrator");
+    localStorage.setItem("primary-doctor", newDoc);
 
     const payload = {
       clinic_name: newName,
@@ -2626,6 +2639,10 @@ function initSettingsPage() {
       doctors: AVAILABLE_DOCTORS
     };
 
+    const saveBtn = document.getElementById("saveSettingsBtn");
+    const profileSaveBtn = document.getElementById("saveProfileSettingsBtn");
+    [saveBtn, profileSaveBtn].forEach(b => { if (b) b.disabled = true; });
+
     try {
       const token = localStorage.getItem("token");
       const res = await fetch(`${API_URL}/settings`, {
@@ -2633,6 +2650,7 @@ function initSettingsPage() {
         headers: { "Content-Type": "application/json", ...(token ? { "Authorization": `Bearer ${token}` } : {}) },
         body: JSON.stringify(payload)
       });
+      if (handleUnauthorized(res)) return;
       if (!res.ok) throw new Error("Failed to save settings");
       const data = await res.json();
       CLINIC_SETTINGS = { ...CLINIC_SETTINGS, ...(data.settings || payload) };
@@ -2640,8 +2658,13 @@ function initSettingsPage() {
       showToast("Settings saved to server successfully!");
     } catch (err) {
       showToast("Saved locally, but could not sync settings to server.", "error");
+    } finally {
+      [saveBtn, profileSaveBtn].forEach(b => { if (b) b.disabled = false; });
     }
-  });
+  };
+
+  document.getElementById("saveSettingsBtn")?.addEventListener("click", saveAllSettings);
+  document.getElementById("saveProfileSettingsBtn")?.addEventListener("click", saveAllSettings);
 
   // Medicines Catalog Manager on Settings page
   const renderCatalogList = () => {

@@ -73,10 +73,15 @@ async function writeClinicSettings(newSettings) {
 
   // Also sync to Supabase clinic_settings if table exists
   try {
-    await supabase
+    const { error } = await supabase
       .from('clinic_settings')
       .upsert([{ id: 'default', data: merged, updated_at: new Date().toISOString() }]);
-  } catch (_) {}
+    if (error) {
+      console.warn('Supabase clinic_settings upsert failed:', error.message);
+    }
+  } catch (err) {
+    console.warn('Supabase clinic_settings upsert error:', err.message);
+  }
 
   return merged;
 }
