@@ -186,7 +186,7 @@ async function resolveDoctorUserId(doctorNameOrId) {
 
 // Health check endpoint (useful for hosting providers like Render/Railway)
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', ui_version: '20261202m', timestamp: new Date().toISOString() });
 });
 
 // ============================================================
